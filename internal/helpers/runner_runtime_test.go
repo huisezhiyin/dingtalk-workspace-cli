@@ -279,6 +279,9 @@ func TestCrossPlatformCoverageRunnerOrcaTurns(t *testing.T) {
 	if err != nil || reply != "mine" || resumed != id || o.count("agent launch") != 1 {
 		t.Fatalf("resume = %q %q %v", reply, resumed, err)
 	}
+	if strings.Count(o.log(), "当前就是小钉指定的 Orca 会话。") != 2 || strings.Count(o.log(), "转派会话。\nhello") != 2 {
+		t.Fatal("both new and resumed turns must keep the task in the selected chat")
+	}
 	b.Options.OrcaAgent = "claude"
 	if _, _, err := worker().forwardTurn(t.Context(), "next", id, task, nil); !errors.Is(err, errRunnerResumeStrictFailed) || o.count("agent send") != 2 {
 		t.Fatalf("changed agent resumed a different chat: %v", err)

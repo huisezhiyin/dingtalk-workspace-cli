@@ -301,7 +301,8 @@ func (f *orcaForwarder) forward(ctx context.Context, convID, text string) (strin
 	}
 	if f.localRunner {
 		// History has no request IDs. Mark this user entry even for repeated prompts.
-		text = "[DWS-" + randomHex(12) + "]\n" + text
+		// Cloud instructions may repeat the routing request. The chat is already selected.
+		text = "[DWS-" + randomHex(12) + "] 当前就是小钉指定的 Orca 会话。新开或续接已完成，请在此直接执行任务，不要为此次派单再创建、切换或转派会话。\n" + text
 	}
 	requestID, orcaSessionID, err := f.send(ctx, sessionID, text)
 	if errors.Is(err, errOrcaSessionMissing) {
