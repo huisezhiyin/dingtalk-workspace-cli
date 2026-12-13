@@ -1,5 +1,7 @@
 <h1 align="center">DingTalk Workspace CLI (dws)</h1>
 
+[小钉调用本机 Orca 试用说明（macOS）](scripts/orca-preview/README.md)
+
 <p align="center"><code>dws</code> — DingTalk Workspace on the command line, built for humans and AI agents.</p>
 
 <p align="center">
