@@ -1,0 +1,127 @@
+#!/bin/zsh -f
+# Portable bootstrap for the pinned macOS preview. No change to the system dws.
+set -euo pipefail
+umask 077
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
+export DWS_NO_UPDATE_CHECK=1
+base="$HOME/Library/Application Support/DingTalkQ/Orca"
+bundle=DWS-Orca-Mac-arm64-df3c777
+release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261213-df3c777
+zip_sha=e2ee7e26cc0b26c1784a47d893597c4dc7a1cbb63e2e9e911f9b325f42d879ba
+bin_sha=7d68e92b6614be8d0640a0d4354739b26fea8ec21db6b0da32f79d76e0f3a3eb
+dir="$base/$bundle"
+cli="$dir/dws-runner"
+fail() { print -ru2 -- "$*"; exit 1; }
+verify() {
+  [[ -f $1 && ! -L $1 ]] || fail "缺少可信的本地文件 $1"
+  [[ $(/usr/bin/shasum -a 256 < "$1") == "$2  -" ]] || fail "文件校验失败，未执行或覆盖 $1"
+}
+action=${1:-help}
+case "$action" in
+  prepare|check|start|status|login-agent) shift ;;
+  *) fail '用法：setup.zsh prepare | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--agent ID] [--workdir 目录] [--name 节点名]' ;;
+esac
+org='' selector='' agent=${DWS_ORCA_AGENT:-} node='' work="$dir/Orca-Demo"
+while (( $# )); do
+  [[ -n ${2:-} && $2 != --* ]] || fail "缺少参数值 $1"
+  case "$1" in
+    --org) org=$2 ;;
+    --profile) selector=$2 ;;
+    --agent) agent=$2 ;;
+    --name) node=$2 ;;
+    --workdir) work=$2 ;;
+    *) fail "未知参数 $1" ;;
+  esac
+  shift 2
+done
+[[ -z $node || ( $node != -* && $node != *[[:cntrl:]]* && $node == *[^[:space:]]* ) ]] || fail '无效的节点名。'
+[[ -z $org || -z $selector ]] || fail '请只指定一种身份选择方式。'
+[[ $org != 钉钉 ]] || org=企业AI事业部
+[[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64) == 1 && $(sw_vers -productVersion) == <15->.* ]] || fail '需要 Apple 芯片 Mac 和 macOS 15 或更高版本。'
+command -v jq >/dev/null || fail '缺少 jq。'
+if [[ $action == prepare && ! -e $dir && ! -L $dir ]]; then
+  mkdir -p "$base"
+  tmp=$(mktemp -d "$base/.download.XXXXXXXX")
+  trap 'rm -rf -- "$tmp"' EXIT
+  /usr/bin/curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 180 \
+    "$release/$bundle.zip" -o "$tmp/bundle.zip"
+  verify "$tmp/bundle.zip" "$zip_sha"
+  /usr/bin/ditto -x -k "$tmp/bundle.zip" "$tmp/out"
+  verify "$tmp/out/$bundle/dws-runner" "$bin_sha"
+  /usr/bin/codesign --verify --strict "$tmp/out/$bundle/dws-runner"
+  [[ ! -e $dir && ! -L $dir ]] || fail '安装目录已存在，请重新检查。'
+  mv "$tmp/out/$bundle" "$dir"
+fi
+[[ -d $dir && ! -L $dir && -x $cli ]] || fail '请先执行 prepare。已有目录不完整时请保留原目录，核对后再处理。'
+verify "$cli" "$bin_sha"
+/usr/bin/codesign --verify --strict "$cli"
+if [[ $action == prepare ]]; then
+  print -r -- "$dir"
+  exit 0
+fi
+profiles=$("$cli" profile list -f json | jq -ce '[.profiles[] | select(.status=="active" and (.profile|length)>0)]') || fail '无法查询身份，请检查 DWS 登录。'
+matches=$(jq -c --arg org "$org" --arg s "$selector" '[.[]|select(($org=="" or .corpName==$org) and ($s=="" or .profile==$s))]' <<<"$profiles")
+if [[ $(jq length <<<"$matches") != 1 ]]; then
+  jq -r '.[]|"\(.corpName) / \(.userName) · 企业尾号 \(.corpId[-4:]) · 账号尾号 \(.userId[-4:])"' <<<"$profiles" >&2
+  fail '未匹配唯一有效账号。请核对小钉单聊所在企业及账号，缺失时请登录。'
+fi
+selector=$(jq -er '.[0].profile' <<<"$matches")
+jq -r '.[0]|"当前企业 \(.corpName) · 账号尾号 \(.userId[-4:])"' <<<"$matches"
+runner=("$cli" --profile "$selector" dev runner)
+if ! result=$("${runner[@]}" list --include-offline -f json 2>&1); then
+  case "$result" in
+    *ENTERPRISE_NOT_AUTHORIZED*) fail '该企业未授权 DWS 应用。未切换企业。' ;;
+    *gray_not_enabled*|*GRAY_NOT_ENABLED*) fail '该账号尚未开通本机能力。' ;;
+    *) fail '节点查询失败，请核对登录、网络和权限，未连接。' ;;
+  esac
+fi
+items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
+if [[ $action == status ]]; then
+  jq --arg n "$node" '[.[]|select(.channel=="orca" and ($n=="" or .name==$n))|{name,state,online,activeTasks,workspaceName}]' <<<"$items"
+  exit 0
+fi
+command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
+[[ -d $work ]] || fail '工作目录不存在。'
+work=${work:A}
+orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null || fail '请确认 Orca 已启动并打开所选目录。'
+agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
+if [[ -z $agent ]]; then
+  agent=$(jq -er '[.[]|select(.default==true)]|select(length==1)|.[0].id' <<<"$agents") || fail '未找到唯一默认 Agent，请用 --agent 指定。'
+fi
+[[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
+if [[ -z $node ]]; then
+  case "$agent" in
+    codex) node=Orca-Codex ;;
+    opencode2) node=Orca-OpenCode2 ;;
+    opencode) node=Orca-OpenCode ;;
+    *) node="Orca-$agent" ;;
+  esac
+fi
+print -r -- "小钉（DingTalkQ） · $node · $agent · $work"
+if jq -e --arg n "$node" 'any(.[]; .name==$n and (.online==true or (.activeTasks//0)>0))' <<<"$items" >/dev/null; then
+  fail '同名节点在线或有任务，未重复启动。请用 status 核对原连接。'
+fi
+args=("${runner[@]}" connect --channel orca --orca-agent "$agent" --name "$node" --agent-workdir "$work")
+case "$action" in
+  check) print '节点查询和 Orca 预检通过，未连接。' ;;
+  start) exec "${args[@]}" --yes ;;
+  login-agent)
+    # Only on explicit request. Store arguments as data; never interpolate them into shell code.
+    [[ -z ${DWS_CONFIG_DIR:-} ]] || fail '自定义 DWS 配置目录请使用前台连接。'
+    id=$(printf '%s\0%s' "$selector" "$node" | shasum -a 256 | cut -c1-16)
+    label="com.dingtalkq.orca.$id"
+    plist="$HOME/Library/LaunchAgents/$label.plist"
+    domain="gui/$(id -u)"
+    print -r -- "$plist"
+    [[ ! -e $plist && ! -L $plist ]] || fail '登录项已存在，未覆盖。'
+    mkdir -p "$HOME/Library/LaunchAgents"
+    service_path="${commands[orca]:h}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+    payload=$(jq -cn --arg label "$label" --arg path "$service_path" --args \
+      '{Label:$label,ProgramArguments:$ARGS.positional,RunAtLoad:true,EnvironmentVariables:{PATH:$path,DWS_NO_UPDATE_CHECK:"1"}}' \
+      -- "${args[@]}" --yes)
+    xml=$(print -r -- "$payload" | /usr/bin/plutil -convert xml1 -o - -- -)
+    (set -C; print -r -- "$xml" > "$plist")
+    /usr/bin/plutil -lint "$plist"
+    launchctl bootstrap "$domain" "$plist" || fail '加载失败，请先核对本次登录项。未重试。'
+    ;;
+esac
