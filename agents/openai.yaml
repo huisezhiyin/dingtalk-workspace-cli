@@ -1,0 +1,4 @@
+interface:
+  display_name: "小钉（DingTalkQ）接入 Orca"
+  short_description: "在 Mac 上按企业与账号连接本机 Orca，检查节点并验证续聊"
+  default_prompt: "用 $dingtalkq-orca 帮我把小钉（DingTalkQ）接入本机 Orca，沿用我的 Agent 和模型配置。"
