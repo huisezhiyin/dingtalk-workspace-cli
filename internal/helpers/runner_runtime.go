@@ -19,8 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,14 +46,70 @@ func runnerTurnFrom(ctx context.Context) (runnerTurn, bool) {
 
 var errRunnerBackend = errors.New("local agent backend failure")
 
+type runnerBackendStatus int
+
+func (s runnerBackendStatus) Error() string { return errRunnerBackend.Error() }
+func (s runnerBackendStatus) Unwrap() error { return errRunnerBackend }
+
+func runnerBackendFailure(raw string) error {
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(raw), "API Error:"); ok {
+		word, _, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		if n, err := strconv.Atoi(word); err == nil && n >= 400 && n <= 599 {
+			return runnerBackendStatus(n)
+		}
+	}
+	return errRunnerBackend
+}
+
 func backendReply(ctx context.Context, raw string) (string, error) {
 	if _, runner := runnerTurnFrom(ctx); runner {
-		return "", errRunnerBackend
+		return "", runnerBackendFailure(raw)
 	}
 	return agentBackendErrorReply(raw), nil
 }
 
 var errRunnerResumeStrictFailed = errors.New("runner strict session resume failed")
+
+// Claude runs with project-only settings to keep user hooks out. Gemini uses
+// HTTP, so it cannot discover a CLI model itself. Read only the model field.
+func runnerSettingsModel(channel string) (string, error) {
+	dir := ""
+	if channel == "claudecode" {
+		dir = strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	}
+	if dir == "" {
+		home := homeDir()
+		if home == "" {
+			return "", nil
+		}
+		dir = filepath.Join(home, ".gemini")
+		if channel == "claudecode" {
+			dir = filepath.Join(home, ".claude")
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	var settings struct {
+		Model json.RawMessage `json:"model"`
+	}
+	if err != nil || json.Unmarshal(raw, &settings) != nil {
+		return "", fmt.Errorf("%s 无法读取模型配置，请检查本机 settings.json 或指定 --agent-model", channel)
+	}
+	if len(settings.Model) == 0 {
+		return "", nil
+	}
+	var model string
+	if json.Unmarshal(settings.Model, &model) == nil {
+		return strings.TrimSpace(model), nil
+	}
+	var nested struct{ Name string }
+	if channel == "gemini" && json.Unmarshal(settings.Model, &nested) == nil {
+		return strings.TrimSpace(nested.Name), nil
+	}
+	return "", fmt.Errorf("%s 的模型配置无效，请检查 settings.json 或指定 --agent-model", channel)
+}
 
 var (
 	runnerNewBridgeClient = newRunnerBridgeClient
@@ -61,19 +119,57 @@ var (
 		}
 		opts := b.Options
 		opts.PrivateDiagnostics = true
+		builtin := opts.Command == "" && strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) == ""
+		if builtin && b.Channel == "gemini" && opts.Model == "" {
+			model := strings.TrimSpace(os.Getenv("GEMINI_MODEL"))
+			if model == "" {
+				var err error
+				model, err = runnerSettingsModel(b.Channel)
+				if err != nil {
+					return nil, err
+				}
+			}
+			// CLI routing aliases have no corresponding generateContent endpoint.
+			if model == "" || strings.HasPrefix(model, "auto-gemini-") || slices.Contains([]string{"auto", "flash", "flash-lite", "pro"}, model) {
+				return nil, errors.New("Gemini Runner 直连 API，需要具体模型名，请设置 GEMINI_MODEL 或指定 --agent-model")
+			}
+			opts.Model = model
+		}
 		scope := b.Profile + "\x00" + b.BindingID
+		if b.Channel == "orca" {
+			scope += "\x00" + opts.WorkDir + "\x00" + opts.OrcaAgent
+		}
 		fwd, err := newLocalAgentForwarder(b.Channel, "runner-"+runnerScopeHash(scope), opts)
 		if err != nil {
 			return nil, err
 		}
 		switch f := fwd.(type) {
+		case *orcaForwarder:
+			f.localRunner = true
+			f.agent, err = f.defaultAgent(ctx)
+			if err != nil {
+				return nil, err
+			}
 		case *codexAppServerForwarder:
 			f.developerInstructions = runnerCodexDeveloperInstructions
 			f.initialPermissionMode = opts.CodexInitialPermissionMode
 		case *opencodeForwarder:
 			f.server.restrictRunner = !opts.Yolo
 		case *execForwarder:
-			if (b.Channel == "claudecode" || b.Channel == "workbuddy") && opts.Command == "" && strings.TrimSpace(os.Getenv("DWS_AGENT_CMD")) == "" {
+			if builtin && b.Channel == "claudecode" && opts.Model == "" {
+				f.argv = stripModelArg(f.argv, "--model")
+				f.streamArgv = stripModelArg(f.streamArgv, "--model")
+				if os.Getenv("ANTHROPIC_MODEL") == "" && envValue(f.env, "ANTHROPIC_MODEL") == "" {
+					model, err := runnerSettingsModel(b.Channel)
+					if err != nil {
+						return nil, err
+					}
+					if model != "" {
+						f.env = append(f.env, "ANTHROPIC_MODEL="+model)
+					}
+				}
+			}
+			if builtin && (b.Channel == "claudecode" || b.Channel == "workbuddy") {
 				for _, args := range [][]string{f.argv, f.streamArgv} {
 					if i := slices.Index(args, "--append-system-prompt"); i >= 0 && i+1 < len(args) {
 						args[i+1] = runnerCodexDeveloperInstructions
@@ -116,6 +212,46 @@ type runnerWorker struct {
 	wg          sync.WaitGroup
 }
 
+// Only local labels and allowlisted RPC codes reach stderr. Provider errors,
+// task payloads, model names, paths and raw identifiers may contain secrets.
+func (w *runnerWorker) logError(stage, taskID, code string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	channel := w.binding.Channel
+	if _, ok := agentSpecs[channel]; !ok {
+		channel = "unknown"
+	}
+	switch rpc := runnerErrorCode(err); rpc {
+	case runnerErrUnauthorized, runnerErrOrgForbidden, runnerErrRunnerRevoked, runnerErrRunnerNotFound,
+		runnerErrTaskConflict, runnerErrInvalidArgument, runnerErrServiceDisabled:
+		code = rpc
+	}
+	detail := ""
+	if taskID != "" {
+		detail = " task=" + runnerScopeHash(taskID)[:12]
+	}
+	if stage == "execute" || stage == "init" {
+		if w.binding.Options.Model == "" {
+			detail += " model_source=local"
+		} else {
+			detail += " model_source=override"
+		}
+	}
+	var status runnerBackendStatus
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &status):
+		detail += fmt.Sprintf(" http=%d", status)
+	case errors.As(err, &exit):
+		detail += fmt.Sprintf(" exit=%d", exit.ExitCode())
+	case errors.Is(err, context.DeadlineExceeded):
+		detail += " timeout=true"
+	}
+	fmt.Fprintf(os.Stderr, "[runner] %s level=error stage=%s channel=%s code=%s%s\n",
+		time.Now().UTC().Format(time.RFC3339), stage, channel, code, detail)
+}
+
 func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -134,6 +270,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 
 	fwd, err := runnerNewForwarder(ctx, binding)
 	if err != nil {
+		w.logError("init", "", "AGENT_INIT_FAILED", err)
 		return err
 	}
 	w.fwd = fwd
@@ -149,7 +286,9 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		if registered {
 			unregCtx, end := context.WithTimeout(context.Background(), runnerUnregisterTimeout)
 			defer end()
-			_, _ = w.client.Unregister(unregCtx, runnerUnregisterRequest{BindingID: binding.BindingID, Reason: "shutdown"})
+			if _, err := w.client.Unregister(unregCtx, runnerUnregisterRequest{BindingID: binding.BindingID, Reason: "shutdown"}); err != nil {
+				w.logError("unregister", "", "RPC_FAILED", err)
+			}
 		}
 		if closer, ok := w.fwd.(forwarderCloser); ok {
 			_ = closer.close()
@@ -172,13 +311,18 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		MaxConcurrency:  maxConc,
 	})
 	if err != nil {
+		w.logError("register", "", "RPC_FAILED", err)
 		return err
 	}
 	registered = true
+	if regResp.BindingLimitReached {
+		fmt.Fprintln(os.Stderr, "[runner] 注册成功。已达到每人跨企业合计 10 个绑定的上限，离线也占名额。新增前请用 dws --profile <原企业> dev runner list --include-offline 查看，再用 dws --profile <原企业> dev runner unbind --binding-id <ID> 解绑闲置节点。")
+	}
 	w.startCompletionReplay(ctx)
 
 	consumer := internalPersonalEventConsumer
 	if consumer == nil {
+		w.logError("stream", "", "CONSUMER_UNAVAILABLE", nil)
 		return errors.New("internal personal event consumer is unavailable")
 	}
 
@@ -233,6 +377,13 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 
 	readyTimer := time.NewTimer(runnerReadyWaitTimeout)
 	defer readyTimer.Stop()
+	streamExit := func(err error) error {
+		err = runnerConsumerExitError(ctx, err)
+		if err != nil {
+			w.logError("stream", "", "STREAM_EXIT", err)
+		}
+		return err
+	}
 	for ipcReady, transportReady := false, false; !ipcReady || !transportReady; {
 		select {
 		case <-readyCh:
@@ -240,8 +391,9 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		case <-transportReadyCh:
 			transportReady = true
 		case err := <-consumerDone:
-			return runnerConsumerExitError(ctx, err)
+			return streamExit(err)
 		case <-readyTimer.C:
+			w.logError("stream", "", "READY_TIMEOUT", context.DeadlineExceeded)
 			return errors.New("runner event stream ready timeout")
 		case <-ctx.Done():
 			return nil
@@ -266,7 +418,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		case err := <-w.fatal:
 			return err
 		case err := <-consumerDone:
-			return runnerConsumerExitError(ctx, err)
+			return streamExit(err)
 		case <-hbTicker.C:
 			if err := w.sendHeartbeat(ctx, maxConc, caps, ops); err != nil {
 				return err
@@ -333,12 +485,14 @@ func (w *runnerWorker) sendHeartbeat(ctx context.Context, maxConc int, caps, ops
 		Operations:     ops,
 	})
 	if err != nil {
+		w.logError("heartbeat", "", "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {
 			return err
 		}
 		return nil
 	}
 	if resp.Revoked {
+		w.logError("heartbeat", "", runnerErrRunnerRevoked, nil)
 		return &runnerRPCError{Tool: runnerToolHeartbeat, Code: runnerErrRunnerRevoked, Message: "runner revoked"}
 	}
 	w.startCompletionReplay(ctx)
@@ -363,6 +517,7 @@ func (w *runnerWorker) handleWakeup(ctx context.Context, wake runnerWakeup) erro
 		})
 		if err != nil {
 			<-w.sem
+			w.logError("claim", wake.ExpectedTaskID, "RPC_FAILED", err)
 			if isRunnerTerminalRPCError(err) {
 				return err
 			}
@@ -412,6 +567,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		AssignmentID: task.AssignmentID,
 	})
 	if err != nil {
+		w.logError("start", task.TaskID, "RPC_FAILED", err)
 		if isRunnerTerminalRPCError(err) {
 			select {
 			case w.fatal <- err:
@@ -433,6 +589,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 
 	resumeID, err := validateRunnerResumeSessionID(task.ResumeSessionID)
 	if err != nil || task.ResumeStrict && resumeID == "" {
+		w.logError("resume", task.TaskID, runnerErrInvalidArgument, err)
 		w.completeTask(task, "failed", "", runnerErrInvalidArgument, "invalid resumeSessionId", meta)
 		return
 	}
@@ -452,6 +609,7 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	var (
 		seq               atomic.Int64
 		eventMu           sync.Mutex
+		eventFailed       bool
 		lastEventAt       = runnerNow()
 		cancelledByServer atomic.Bool
 	)
@@ -481,24 +639,25 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		}
 		resp, repErr := send(kind, nextSeq)
 		lastEventAt = runnerNow()
+		terminal := isRunnerTerminalRPCError(repErr)
+		if kind != "" && runnerErrorCode(repErr) == runnerErrTaskConflict {
+			resp, repErr = send("", 0)
+		}
 		if repErr != nil {
-			if isRunnerTerminalRPCError(repErr) {
+			if !eventFailed || terminal {
+				w.logError("event", task.TaskID, "RPC_FAILED", repErr)
+			}
+			eventFailed = true
+			if terminal {
 				cancelTask()
 				select {
 				case w.fatal <- repErr:
 				default:
 				}
-				return
 			}
-			if kind != "" && runnerErrorCode(repErr) == runnerErrTaskConflict {
-				resp, repErr = send("", 0)
-				if repErr != nil {
-					return
-				}
-			} else {
-				return
-			}
+			return
 		}
+		eventFailed = false
 		if resp.CancelRequested {
 			cancelledByServer.Store(true)
 			cancelTask()
@@ -590,18 +749,22 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		return
 	}
 	if execErr == nil && agentReplyIsError(reply) {
-		w.completeTask(task, "failed", "", "AGENT_BACKEND_ERROR", "local agent backend failed", meta)
-		return
+		execErr = runnerBackendFailure(reply)
 	}
 	if execErr != nil {
 		code, msg := "EXECUTION_FAILED", "local agent execution failed"
-		if errors.Is(execErr, context.DeadlineExceeded) {
+		var orcaErr *orcaTurnError
+		if errors.As(execErr, &orcaErr) {
+			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
+			fmt.Fprintf(os.Stderr, "[runner] orca task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, orcaErr.Submitted)
+		} else if errors.Is(execErr, context.DeadlineExceeded) {
 			code, msg = "TASK_TIMEOUT", "task deadline exceeded"
 		} else if errors.Is(execErr, errRunnerBackend) {
 			code, msg = "AGENT_BACKEND_ERROR", "local agent backend failed"
 		} else if errors.Is(execErr, errRunnerResumeStrictFailed) || errors.Is(execErr, errCodexEmployeeResumeFailed) {
 			code, msg = "RESUME_FAILED", "strict session resume failed"
 		}
+		w.logError("execute", task.TaskID, code, execErr)
 		w.completeTask(task, "failed", "", code, msg, meta)
 		return
 	}
@@ -683,6 +846,10 @@ func runnerSessions(fwd forwarder, key string) runnerSessionMap {
 			return runnerSessionMap{&s.mu, s.threads, codexConvKey(codexManagedConversationKey(key)), s.path}
 		}
 	case *opencodeForwarder:
+		if s := f.sessions; s != nil {
+			return runnerSessionMap{&s.mu, s.m, opencodeConvKey(key), s.path}
+		}
+	case *orcaForwarder:
 		if s := f.sessions; s != nil {
 			return runnerSessionMap{&s.mu, s.m, opencodeConvKey(key), s.path}
 		}
@@ -871,6 +1038,13 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 		}
 		code := runnerErrorCode(err)
 		rejected := code == runnerErrInvalidArgument || code == runnerErrTaskConflict || code == runnerErrRunnerNotFound
+		if rejected || isRunnerTerminalRPCError(err) || attempt == attempts {
+			if err == nil {
+				w.logError("complete", req.TaskID, "ACK_MISMATCH", nil)
+			} else {
+				w.logError("complete", req.TaskID, "RPC_FAILED", err)
+			}
+		}
 		if rejected {
 			if err := os.Rename(path, path+".rejected"); err != nil && !os.IsNotExist(err) {
 				fmt.Fprintln(os.Stderr, "[runner] unable to archive rejected completion")
@@ -894,7 +1068,6 @@ func (w *runnerWorker) deliverCompletion(ctx context.Context, path string, req r
 			}
 		}
 	}
-	fmt.Fprintln(os.Stderr, "[runner] completion unacknowledged")
 }
 
 // A Runner binding owns its workspace and permission mode across turns.
@@ -987,7 +1160,7 @@ func runnerExecFailure(ctx context.Context, stdout []byte, err error) (string, s
 	}
 	text := strings.TrimSpace(string(stdout))
 	if agentReplyIsError(text) {
-		return "", "", errRunnerBackend
+		return "", "", runnerBackendFailure(text)
 	}
 	msg := execErrorMessage(err)
 	if text != "" && (msg == err.Error() || msg == "") {
@@ -1005,7 +1178,7 @@ func runnerTurnFailure(ctx context.Context, msg string, err error) error {
 		return ctx.Err()
 	}
 	if errors.Is(err, errRunnerBackend) {
-		return errRunnerBackend
+		return err
 	}
 	if turn.strictID != "" && agentSessionMissingError(msg) {
 		return errRunnerResumeStrictFailed

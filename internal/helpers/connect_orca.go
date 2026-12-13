@@ -153,6 +153,7 @@ func (r orcaCallResult) errorMessage() string {
 // CLI. Each DingTalk conversation maps to one Orca chat (orca_session_id),
 // persisted per digital employee so context survives restarts.
 type orcaForwarder struct {
+	localRunner        bool
 	bin                string
 	env                []string
 	timeout            time.Duration
@@ -298,8 +299,15 @@ func (f *orcaForwarder) forward(ctx context.Context, convID, text string) (strin
 	if err != nil {
 		return "", err
 	}
+	if f.localRunner {
+		// History has no request IDs. Mark this user entry even for repeated prompts.
+		text = "[DWS-" + randomHex(12) + "]\n" + text
+	}
 	requestID, orcaSessionID, err := f.send(ctx, sessionID, text)
 	if errors.Is(err, errOrcaSessionMissing) {
+		if turn, _ := runnerTurnFrom(ctx); turn.strictID != "" {
+			return "", errRunnerResumeStrictFailed
+		}
 		// Nothing was sent: the stored chat is gone. Start a new one once.
 		f.resetSession(convID)
 		if fresh {
@@ -320,6 +328,9 @@ func (f *orcaForwarder) forward(ctx context.Context, convID, text string) (strin
 	if orcaSessionID == "" {
 		orcaSessionID = sessionID
 	}
+	if f.localRunner && orcaSessionID != sessionID {
+		return "", &orcaTurnError{Code: orcaCodeResultUnknown, Submitted: true}
+	}
 	if f.sessions != nil && orcaSessionID != sessionID {
 		f.sessions.set(convID, orcaSessionID)
 	}
@@ -330,7 +341,7 @@ func (f *orcaForwarder) forward(ctx context.Context, convID, text string) (strin
 	// (possibly nearly expired) turn deadline.
 	readCtx, readCancel := context.WithTimeout(context.WithoutCancel(ctx), orcaShortCallTimeout)
 	defer readCancel()
-	reply, err := f.read(readCtx, orcaSessionID)
+	reply, err := f.read(readCtx, orcaSessionID, text)
 	if err != nil {
 		return "", err
 	}
@@ -394,7 +405,7 @@ func (f *orcaForwarder) launch(ctx context.Context) (string, error) {
 	return strings.TrimSpace(out.Outcome.SessionID), nil
 }
 
-// defaultAgent resolves the agent Orca marks as default in Settings → Agents.
+// Resolve the configured agent, or Orca's default, in the target workspace.
 func (f *orcaForwarder) defaultAgent(ctx context.Context) (string, error) {
 	callCtx, cancel := context.WithTimeout(ctx, orcaShortCallTimeout)
 	defer cancel()
@@ -412,9 +423,12 @@ func (f *orcaForwarder) defaultAgent(ctx context.Context) (string, error) {
 		return "", &orcaTurnError{Code: orcaCodeLaunchFailed, Detail: "无法解析 orca agent installed 输出"}
 	}
 	for _, a := range out.Agents {
-		if a.Default && orcaAgentIDPattern.MatchString(a.ID) {
+		if ((f.agent == "" && a.Default) || a.ID == f.agent) && orcaAgentIDPattern.MatchString(a.ID) {
 			return a.ID, nil
 		}
+	}
+	if f.agent != "" {
+		return "", &orcaTurnError{Code: orcaCodeLaunchFailed, Detail: "当前工作区未安装所选 Agent，请用 orca agent installed 核对"}
 	}
 	return "", &orcaTurnError{Code: orcaCodeLaunchFailed, Detail: fmt.Sprintf("Orca 没有默认 Agent；请设置 %s（取值见 orca agent installed）", orcaAgentEnv)}
 }
@@ -423,6 +437,9 @@ func (f *orcaForwarder) defaultAgent(ctx context.Context) (string, error) {
 // admission is treated as "not sent"; an unknown outcome is replayed once with
 // --retry-request (which never sends twice) and otherwise reported as unknown.
 func (f *orcaForwarder) send(ctx context.Context, sessionID, text string) (requestID, orcaSessionID string, err error) {
+	if err := ctx.Err(); f.localRunner && err != nil {
+		return "", "", err
+	}
 	// A prompt that starts with '-' must not look like a flag to Orca's parser.
 	if strings.HasPrefix(text, "-") {
 		text = "\n" + text
@@ -444,6 +461,8 @@ func (f *orcaForwarder) send(ctx context.Context, sessionID, text string) (reque
 				return "", "", &orcaTurnError{Code: orcaCodeResultUnknown, Submitted: true, Detail: "orca agent send 结果未知，回放仍未确认，未自动重发"}
 			}
 			res = replay
+		} else if f.localRunner && orcaSendOutcomeUnknownCodes[code] {
+			return "", "", &orcaTurnError{Code: orcaCodeResultUnknown, Submitted: true}
 		} else if orcaSessionMissingCodes[code] {
 			return "", "", errOrcaSessionMissing
 		} else {
@@ -526,6 +545,8 @@ func (f *orcaForwarder) wait(ctx context.Context, convID, requestID string) erro
 			return &orcaTurnError{Code: orcaCodeResultUnknown, Submitted: true, Detail: f.detail("无法确认 Orca 本轮结果，未自动重发", res)}
 		}
 		var v struct {
+			RequestID string `json:"requestId"`
+			Turn      string `json:"turn"`
 			Status    string `json:"status"`
 			Outcome   string `json:"outcome"`
 			Stage     string `json:"stage"`
@@ -537,6 +558,9 @@ func (f *orcaForwarder) wait(ctx context.Context, convID, requestID string) erro
 		}
 		switch v.Status {
 		case "done":
+			if f.localRunner && (v.RequestID != requestID || v.Turn != "own") {
+				return &orcaTurnError{Code: orcaCodeResultUnknown, Submitted: true}
+			}
 			if v.Outcome == "success" {
 				return nil
 			}
@@ -558,14 +582,15 @@ func (f *orcaForwarder) wait(ctx context.Context, convID, requestID string) erro
 	}
 }
 
-// read returns the assistant text after the newest user message.
-func (f *orcaForwarder) read(ctx context.Context, orcaSessionID string) (string, error) {
+// Runner must match its marked turn, even when the desktop has moved on.
+func (f *orcaForwarder) read(ctx context.Context, orcaSessionID, prompt string) (string, error) {
 	res := f.call(ctx, []string{"agent", "read", orcaSessionAddressPrefix + orcaSessionID, "--limit", fmt.Sprint(orcaReadLimit)})
 	if !res.parsed || !res.env.OK {
 		return "", &orcaTurnError{Code: orcaCodeReplyUnreadable, Submitted: true, Detail: f.detail("Orca 已完成本轮，但读取回复失败", res)}
 	}
 	var out struct {
-		Entries []struct {
+		SessionID string `json:"orcaSessionId"`
+		Entries   []struct {
 			Kind string `json:"kind"`
 			Role string `json:"role"`
 			Text string `json:"text"`
@@ -574,19 +599,32 @@ func (f *orcaForwarder) read(ctx context.Context, orcaSessionID string) (string,
 	if err := json.Unmarshal(res.env.Result, &out); err != nil {
 		return "", &orcaTurnError{Code: orcaCodeReplyUnreadable, Submitted: true, Detail: "无法解析 orca agent read 输出"}
 	}
-	start := 0
+	start, end := 0, len(out.Entries)
 	for i := len(out.Entries) - 1; i >= 0; i-- {
 		e := out.Entries[i]
 		if e.Kind == "message" && strings.EqualFold(e.Role, "user") {
+			if f.localRunner && e.Text != prompt {
+				end = i
+				continue
+			}
 			start = i + 1
 			break
 		}
 	}
 	var parts []string
-	for _, e := range out.Entries[start:] {
+	for _, e := range out.Entries[start:end] {
+		// Orca includes progress before tool calls. Only post-tool text
+		// belongs in the final Runner receipt.
+		if f.localRunner && e.Kind == "tool" {
+			parts = nil
+			continue
+		}
 		if e.Kind == "message" && strings.EqualFold(e.Role, "assistant") && strings.TrimSpace(e.Text) != "" {
 			parts = append(parts, strings.TrimSpace(e.Text))
 		}
+	}
+	if f.localRunner && (out.SessionID != orcaSessionID || start == 0 || len(parts) == 0) {
+		return "", &orcaTurnError{Code: orcaCodeReplyUnreadable, Submitted: true}
 	}
 	return strings.Join(parts, "\n\n"), nil
 }
@@ -617,6 +655,9 @@ func (f *orcaForwarder) call(ctx context.Context, args []string) orcaCallResult 
 
 func (f *orcaForwarder) callWithInput(ctx context.Context, args []string, stdin io.Reader) orcaCallResult {
 	argv := append(append([]string(nil), args...), "--json")
+	if f.localRunner {
+		argv = append(argv, "--environment", "local")
+	}
 	cmd := orcaExecCommand(ctx, f.bin, argv...)
 	cmd.Dir = f.workDir
 	cmd.Stdin = stdin

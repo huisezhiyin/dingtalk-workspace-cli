@@ -45,6 +45,10 @@ case "$1 $2" in
   n=$(cat "$d/n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/n"
   echo "{\"ok\":true,\"result\":{\"outcome\":{\"kind\":\"structured\",\"sessionId\":\"sess-$n\",\"handle\":\"h\"},\"worktreeId\":\"w\",\"receipt\":{}}}";;
 "agent send")
+  case "$mode" in
+  *" runner "*) printf '%s' "$6" | head -1 > "$d/mark";;
+  *" unknown_no_id "*) echo '{"ok":false,"error":{"code":"runtime_timeout"}}'; exit 1;;
+  esac
   sid="${id#orca_session_id:}"
   case "$sid" in stale*) echo '{"ok":false,"error":{"code":"agent_unknown","message":"no such chat"}}'; exit 1;; esac
   if [ -z "$retry" ]; then
@@ -55,11 +59,16 @@ case "$1 $2" in
   echo "{\"ok\":true,\"result\":{\"status\":\"accepted\",\"receipt\":{\"v\":1,\"kind\":\"chat\",\"orcaSessionId\":\"$sid\",\"requestId\":\"req-$sid\",\"delivery\":\"admitted_submitted\"}}}";;
 "agent wait")
   case "$mode" in
+  *" shared "*) printf '{"ok":true,"result":{"requestId":"%s","status":"done","turn":"shared","outcome":"success"}}' "$3"; exit 0;;
   *" wait_timeout "*) sleep 0.2; echo "{\"ok\":true,\"result\":{\"requestId\":\"$3\",\"status\":\"timed_out\",\"stage\":\"turn_running\",\"blockedOn\":\"permission\"}}"; exit 2;;
   *" wait_failure "*) echo "{\"ok\":true,\"result\":{\"requestId\":\"$3\",\"status\":\"done\",\"turn\":\"own\",\"outcome\":\"failure\"}}"; exit 0;;
   esac
   echo "{\"ok\":true,\"result\":{\"requestId\":\"$3\",\"status\":\"done\",\"turn\":\"own\",\"outcome\":\"success\"}}";;
 "agent read")
+  if [ -f "$d/mark" ]; then
+    printf '{"ok":true,"result":{"orcaSessionId":"sess-1","entries":[{"kind":"message","role":"user","text":"%s\\nhello"},{"kind":"message","role":"assistant","text":"progress"},{"kind":"tool","name":"Read"},{"kind":"message","role":"assistant","text":"mine"},{"kind":"message","role":"user","text":"other"},{"kind":"message","role":"assistant","text":"private"}]}}' "$(cat "$d/mark")"
+    exit 0
+  fi
   sid="${3#orca_session_id:}"
   echo "{\"ok\":true,\"result\":{\"orcaSessionId\":\"$sid\",\"kind\":\"chat\",\"source\":\"chat\",\"state\":\"done\",\"entries\":[{\"kind\":\"message\",\"role\":\"user\",\"text\":\"old\"},{\"kind\":\"message\",\"role\":\"assistant\",\"text\":\"old reply\"},{\"kind\":\"message\",\"role\":\"user\",\"text\":\"q\"},{\"kind\":\"tool\",\"name\":\"Read\"},{\"kind\":\"message\",\"role\":\"assistant\",\"text\":\"reply from $sid\"}],\"limited\":false}}";;
 *) echo '{"ok":false,"error":{"code":"unknown_command","message":"unsupported"}}'; exit 1;;
@@ -228,7 +237,7 @@ func TestOrcaForwarderSendUnknownReplaysOnlyWithRetryRequest(t *testing.T) {
 
 func TestOrcaForwarderWaitTimeoutIsUnknown(t *testing.T) {
 	o := newFakeOrca(t, "wait_timeout")
-	f := o.forwarder(connectAgentOptions{Memory: true}, 1500*time.Millisecond)
+	f := o.forwarder(connectAgentOptions{Memory: true}, 3*time.Second)
 	_, err := f.forward(context.Background(), "conv-1", "hello")
 	oe := requireOrcaError(t, err, orcaCodeResultUnknown, true)
 	if !strings.Contains(oe.Detail, "permission") {
