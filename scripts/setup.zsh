@@ -18,15 +18,16 @@ verify() {
 }
 action=${1:-help}
 case "$action" in
-  prepare|check|start|status|login-agent) shift ;;
-  *) fail '用法：setup.zsh prepare | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--agent ID] [--workdir 目录] [--name 节点名]' ;;
+  prepare|detect|check|start|status|login-agent) shift ;;
+  *) fail '用法：setup.zsh prepare | detect | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--channel 渠道] [--agent Orca内部ID] [--workdir 目录] [--name 节点名]' ;;
 esac
-org='' selector='' agent=${DWS_ORCA_AGENT:-} node='' work="$dir/Orca-Demo"
+org='' selector='' channel='' agent='' node='' work="$dir/Orca-Demo"
 while (( $# )); do
   [[ -n ${2:-} && $2 != --* ]] || fail "缺少参数值 $1"
   case "$1" in
     --org) org=$2 ;;
     --profile) selector=$2 ;;
+    --channel) channel=$2 ;;
     --agent) agent=$2 ;;
     --name) node=$2 ;;
     --workdir) work=$2 ;;
@@ -68,6 +69,15 @@ fi
 selector=$(jq -er '.[0].profile' <<<"$matches")
 jq -r '.[0]|"当前企业 \(.corpName) · 账号尾号 \(.userId[-4:])"' <<<"$matches"
 runner=("$cli" --profile "$selector" dev runner)
+if [[ $action == detect ]]; then
+  "${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data|{detectedChannel,installedChannels}'
+  exit 0
+fi
+# Older callers selected Orca explicitly through --agent.
+if [[ -n $agent ]]; then
+  channel=${channel:-orca}
+  [[ $channel == orca ]] || fail '--agent 仅用于 Orca 内部的 Agent。'
+fi
 if ! result=$("${runner[@]}" list --include-offline -f json 2>&1); then
   case "$result" in
     *ENTERPRISE_NOT_AUTHORIZED*) fail '该企业未授权 DWS 应用。未切换企业。' ;;
@@ -77,45 +87,70 @@ if ! result=$("${runner[@]}" list --include-offline -f json 2>&1); then
 fi
 items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
 if [[ $action == status ]]; then
-  jq --arg n "$node" '[.[]|select(.channel=="orca" and ($n=="" or .name==$n))|{name,state,online,activeTasks,workspaceName}]' <<<"$items"
+  jq --arg n "$node" --arg c "$channel" '[.[]|select(($c=="" or .channel==$c) and ($n=="" or .name==$n))|{name,channel,state,online,activeTasks,workspaceName}]' <<<"$items"
   exit 0
 fi
-command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
 [[ -d $work ]] || fail '工作目录不存在。'
 work=${work:A}
-orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null || fail '请确认 Orca 已启动并打开所选目录。'
-agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
-if [[ -z $agent ]]; then
-  agent=$(jq -er '[.[]|select(.default==true)]|select(length==1)|.[0].id' <<<"$agents") || fail '未找到唯一默认 Agent，请用 --agent 指定。'
-fi
-[[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
-if [[ -z $node ]]; then
-  case "$agent" in
-    codex) node=Orca-Codex ;;
-    opencode2) node=Orca-OpenCode2 ;;
-    opencode) node=Orca-OpenCode ;;
-    *) node="Orca-$agent" ;;
-  esac
-fi
-print -r -- "小钉（DingTalkQ） · $node · $agent · $work"
+[[ -z ${DWS_AGENT_CMD:-} ]] || fail '指定渠道不能与自定义命令混用，请核对 DWS_AGENT_CMD。'
+extra=()
+case "$channel" in
+  orca)
+    [[ -z ${DWS_ORCA_BOT:-}${DWS_ORCA_TERMINAL:-}${DWS_AGENT_PERMISSION_MODE:-}${DWS_AGENT_APPROVAL_MODE:-} ]] ||
+      fail 'Orca Chat 不支持 Bot、Terminal 或 DWS 权限覆盖。'
+    command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
+    agent=${agent:-${DWS_ORCA_AGENT:-}}
+    orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null || fail '请确认 Orca 已启动并打开所选目录。'
+    agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
+    if [[ -z $agent ]]; then
+      agent=$(jq -er '[.[]|select(.default==true)]|select(length==1)|.[0].id' <<<"$agents") || fail '未找到唯一默认 Agent，请用 --agent 指定。'
+    fi
+    [[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
+    if [[ -z $node ]]; then
+      case "$agent" in
+        codex) node=Orca-Codex ;;
+        opencode2) node=Orca-OpenCode2 ;;
+        opencode) node=Orca-OpenCode ;;
+        *) node="Orca-$agent" ;;
+      esac
+    fi
+    extra=(--orca-agent "$agent")
+    executable=${commands[orca]}
+    display="Orca / $agent"
+    ;;
+  claudecode|codebuddy|codex|opencode|pi|qoder|qoderwork|workbuddy)
+    executable=$("${runner[@]}" detect -f json | jq -er --arg c "$channel" \
+      'select(.ok==true)|.data.items[]|select(.channel==$c and .installed==true)|.path|select(type=="string" and length>0)') ||
+      fail "未检测到可用的 $channel，未改派。"
+    [[ $executable == /* && -x $executable ]] || fail "无法执行 $channel，请核对本机安装。"
+    node=${node:-DingTalkQ-$channel}
+    display=$channel
+    ;;
+  '') fail '请先 detect，再用 --channel 指定本机渠道。' ;;
+  *) fail '此助手不支持该渠道，请核对渠道指南。' ;;
+esac
+print -r -- "小钉（DingTalkQ） · $node · $display · $work"
 if jq -e --arg n "$node" 'any(.[]; .name==$n and (.online==true or (.activeTasks//0)>0))' <<<"$items" >/dev/null; then
   fail '同名节点在线或有任务，未重复启动。请用 status 核对原连接。'
 fi
-args=("${runner[@]}" connect --channel orca --orca-agent "$agent" --name "$node" --agent-workdir "$work")
+if jq -e --arg n "$node" --arg c "$channel" '[.[]|select(.name==$n)]|length>1 or any(.[];.channel!=$c)' <<<"$items" >/dev/null; then
+  fail '同名节点不唯一或渠道不同，请核对旧绑定或另取名字。'
+fi
+args=("${runner[@]}" connect --channel "$channel" "${extra[@]}" --name "$node" --agent-workdir "$work")
 case "$action" in
-  check) print '节点查询和 Orca 预检通过，未连接。' ;;
+  check) print -r -- "节点查询和 $display 预检通过，未连接。" ;;
   start) exec "${args[@]}" --yes ;;
   login-agent)
     # Only on explicit request. Store arguments as data; never interpolate them into shell code.
     [[ -z ${DWS_CONFIG_DIR:-} ]] || fail '自定义 DWS 配置目录请使用前台连接。'
     id=$(printf '%s\0%s' "$selector" "$node" | shasum -a 256 | cut -c1-16)
-    label="com.dingtalkq.orca.$id"
+    label="com.dingtalkq.$channel.$id"
     plist="$HOME/Library/LaunchAgents/$label.plist"
     domain="gui/$(id -u)"
     print -r -- "$plist"
     [[ ! -e $plist && ! -L $plist ]] || fail '登录项已存在，未覆盖。'
     mkdir -p "$HOME/Library/LaunchAgents"
-    service_path="${commands[orca]:h}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
+    service_path="${executable:h}:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin"
     payload=$(jq -cn --arg label "$label" --arg path "$service_path" --args \
       '{Label:$label,ProgramArguments:$ARGS.positional,RunAtLoad:true,EnvironmentVariables:{PATH:$path,DWS_NO_UPDATE_CHECK:"1"}}' \
       -- "${args[@]}" --yes)
