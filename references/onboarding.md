@@ -4,19 +4,19 @@
 
 ## 已有本地完整 Skill
 
-已校验的本地 Skill 自带 scripts/setup.zsh 时优先用它，先执行 prepare 并记录目录。已有连接先按下文核实复用。新接入只传已知条件，单一有效身份和唯一默认 Agent 都不再询问。用户只说“把这台电脑接到小钉”且尚无目标时，用 `check --channel auto`。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。仅拿到网页链接时用下方固定版本，旧脚本须显式指定渠道。
+已校验的本地 Skill 自带 scripts/setup.zsh 时优先用它，先执行 prepare 并记录目录。已有连接先按下文核实复用。新接入只传已知条件，单一有效身份和唯一默认 Agent 都不再询问。用户只说“把这台电脑接到小钉”且尚无目标时，用 `check --channel auto`。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。仅拿到网页链接时用下方固定版本。
 
 ## 准备
 
-首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261213-df3c777)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
+首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261213-8df143a)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
 
 ```sh
 (
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/8cbd23932acbdc6afdd144a0dbbd7451d4785979/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' 87e3d980a4d9607c2b3a5e833924df31c2876cde76a65ee34c4016cd0f97d88a "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/e49bf2872ba52b224f3ce04d96902057fde10f5a/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' 16f4fdd69f218217ed25df5ad6c273816918ff2477f2552ca8da2d29ced24244 "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
