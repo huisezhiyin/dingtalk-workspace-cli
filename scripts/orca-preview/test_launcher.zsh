@@ -82,4 +82,8 @@ if run_preview --org 钉钉 </dev/null; then exit 1; fi
 grep -q 未重复启动 "$tmp/out"
 grep -q 看看我的本机节点 "$tmp/out"
 [[ ! -e "$HOME/args" ]]
+export ITEMS='[{"name":"Orca-OpenCode2","channel":"codex","state":"disabled","online":false,"activeTasks":0},{"name":"Orca-OpenCode2","channel":"codex","state":"revoked","online":false,"activeTasks":0}]'
+run_preview --org 钉钉 </dev/null
+grep -qx 'Orca-OpenCode2' "$HOME/args"
+rm "$HOME/args"
 print '启动器离线验证通过'

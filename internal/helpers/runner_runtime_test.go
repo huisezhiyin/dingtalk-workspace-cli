@@ -1669,3 +1669,28 @@ func TestRunnerOrcaShortenedToolOnFirstTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerOrcaDashPrefixedPromptMatch(t *testing.T) {
+	prompt := "- 检查待办\n- 汇总进度"
+	sent := orcaSentPrompt(prompt)
+	if sent != "\n"+prompt {
+		t.Fatalf("unexpected sent prompt: %q", sent)
+	}
+	for _, stored := range []string{prompt, sent} {
+		h := orcaHistory{Entries: []orcaEntry{
+			{Kind: "message", Role: "user", Text: stored},
+			{Kind: "message", Role: "assistant", Text: "已核对"},
+		}}
+		if got := h.newTurn(nil, prompt); !slices.Equal(got, h.Entries[1:]) {
+			t.Fatalf("newTurn missed dash-prefixed prompt stored as %q", stored)
+		}
+		limited := orcaHistory{Limited: true, Entries: []orcaEntry{
+			{Kind: "message", Role: "user", Text: stored},
+			{Kind: "tool", Name: "shell", Shortened: true},
+			{Kind: "message", Role: "assistant", Text: "已核对"},
+		}}
+		if got := limited.newTurn(nil, prompt); !slices.Equal(got, limited.Entries[1:]) {
+			t.Fatalf("freshToolTurn missed dash-prefixed prompt stored as %q", stored)
+		}
+	}
+}

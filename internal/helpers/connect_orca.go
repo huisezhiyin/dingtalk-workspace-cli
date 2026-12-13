@@ -456,14 +456,23 @@ func (f *orcaForwarder) defaultAgent(ctx context.Context) (string, error) {
 // send hands one prompt to the chat. Only a refusal the host reports before
 // admission is treated as "not sent"; an unknown outcome is replayed once with
 // --retry-request (which never sends twice) and otherwise reported as unknown.
+func orcaSentPrompt(text string) string {
+	// A prompt that starts with '-' must not look like a flag to Orca's parser.
+	if strings.HasPrefix(text, "-") {
+		return "\n" + text
+	}
+	return text
+}
+
+func orcaPromptMatches(got, prompt string) bool {
+	return got == prompt || got == orcaSentPrompt(prompt)
+}
+
 func (f *orcaForwarder) send(ctx context.Context, sessionID, text string) (requestID, orcaSessionID string, err error) {
 	if err := ctx.Err(); f.localRunner && err != nil {
 		return "", "", err
 	}
-	// A prompt that starts with '-' must not look like a flag to Orca's parser.
-	if strings.HasPrefix(text, "-") {
-		text = "\n" + text
-	}
+	text = orcaSentPrompt(text)
 	args := []string{"agent", "send", "--id", orcaSessionAddressPrefix + sessionID, "--text", text}
 	res := f.sendCall(ctx, args)
 	if !res.parsed && res.runErr != nil && isExecNotFound(res.runErr) {

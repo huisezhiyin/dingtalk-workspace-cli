@@ -42,7 +42,7 @@ count=$(jq length <<<"$profiles")
 selected=0
 if (( count > 1 )); then
   print '你在哪个企业和账号里使用小钉？'
-  jq -r 'to_entries[] | "\(.key+1). \(.value.corpName)  \(.value.userName)（企业尾号 \(.value.corpId[-4:])，账号尾号 \(.value.userId[-4:])）"' <<<"$profiles"
+  jq -r 'to_entries[] | "\(.key+1). \(.value.corpName // "")  \(.value.userName // "")（企业尾号 \((.value.corpId // "")[-4:])，账号尾号 \((.value.userId // "")[-4:])）"' <<<"$profiles"
   print '未列出已过期的企业。没有目标企业时请先退出，用 dws auth login 登录。'
   choose_index "$count"
 fi
@@ -122,7 +122,7 @@ display=$agent
 [[ $agent != opencode2 ]] || display='OpenCode 2'
 print -r -- "$node  ·  $org  ·  Orca / $display"
 print -r -- "工作目录  $work"
-if jq -e --arg n "$node" '[.data.items[]? | select(.name==$n)] | length>1 or any(.[];.channel!="orca" or .online==true or (.activeTasks//0)>0)' >/dev/null <<<"$result"; then
+if jq -e --arg n "$node" 'any(.data.items[]?; .name==$n and (.online==true or (.activeTasks//0)>0)) or ([.data.items[]? | select(.name==$n and .state!="disabled" and .state!="revoked")] | length>1 or any(.[];.channel!="orca"))' >/dev/null <<<"$result"; then
   fail "「$node」已在使用或有同名冲突，未重复启动。请对 $org 的小钉说“看看我的本机节点”，核对原连接。"
 fi
 if (( preview )); then print '仅预览，未注册节点。'; exit 0; fi

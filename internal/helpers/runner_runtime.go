@@ -615,7 +615,7 @@ func (h orcaHistory) freshToolTurn(prompt string) []orcaEntry {
 		return nil
 	}
 	first := h.Entries[0]
-	if first.Kind != "message" || first.Role != "user" || first.Shortened || first.Text != prompt {
+	if first.Kind != "message" || first.Role != "user" || first.Shortened || !orcaPromptMatches(first.Text, prompt) {
 		return nil
 	}
 	shortTool := false
@@ -660,7 +660,7 @@ func (h orcaHistory) newTurn(before []orcaEntry, prompt string) []orcaEntry {
 		if start >= 0 && end == len(entries) {
 			end = i
 		}
-		if e.Text == prompt {
+		if orcaPromptMatches(e.Text, prompt) {
 			if start >= 0 {
 				return nil
 			}
