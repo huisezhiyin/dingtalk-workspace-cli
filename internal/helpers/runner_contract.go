@@ -346,7 +346,52 @@ func (mcpRunnerBridgeClient) Unregister(ctx context.Context, req runnerUnregiste
 	return out, callRunnerMCP(ctx, runnerToolUnregister, req, &out)
 }
 
+// Only retry an explicit pre-operation lookup miss. A transient miss on a
+// running binding otherwise cancels the entire worker (including its replies).
+// Never register again or replay an ambiguous transport error.
 func callRunnerMCP(ctx context.Context, tool string, req any, dest any) error {
+	err := callRunnerMCPOnce(ctx, tool, req, dest)
+	if err == nil {
+		return nil
+	}
+	switch tool {
+	case runnerToolClaim, runnerToolStart, runnerToolHeartbeat, runnerToolEvent, runnerToolComplete:
+	case runnerToolUnregister:
+		if u, ok := req.(runnerUnregisterRequest); !ok || u.Reason != "shutdown" {
+			return err
+		}
+	default:
+		return err
+	}
+	for _, delay := range []time.Duration{250 * time.Millisecond, 500 * time.Millisecond, time.Second} {
+		if !runnerBindingLookupMiss(err) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+		err = callRunnerMCPOnce(ctx, tool, req, dest)
+	}
+	return err
+}
+
+func runnerBindingLookupMiss(err error) bool {
+	if runnerErrorCode(err) != runnerErrRunnerNotFound {
+		return false
+	}
+	// The same code with "runner binding is not active" is a final denial.
+	const missing = "runner binding not found"
+	var rpc *runnerRPCError
+	if errors.As(err, &rpc) && rpc != nil {
+		return rpc.Message == missing
+	}
+	var api *apperrors.Error
+	return errors.As(err, &api) && api != nil && api.Message == missing
+}
+
+func callRunnerMCPOnce(ctx context.Context, tool string, req any, dest any) error {
 	if deps == nil || deps.Caller == nil {
 		return apperrors.NewInternal("MCP caller is not initialized")
 	}

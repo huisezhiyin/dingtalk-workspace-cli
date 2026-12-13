@@ -37,6 +37,7 @@ const runnerCodexDeveloperInstructions = "你是通过钉钉小钉 LocalRunner �
 type runnerTurnKey struct{}
 type runnerTurn struct {
 	strictID string
+	progress func(agentProgress)
 }
 
 func runnerTurnFrom(ctx context.Context) (runnerTurn, bool) {
@@ -149,6 +150,11 @@ var (
 			f.agent, err = f.defaultAgent(ctx)
 			if err != nil {
 				return nil, err
+			}
+			// A changed desktop default must not inherit another Agent's chats.
+			if opts.OrcaAgent == "" && f.sessions != nil {
+				f.legacyRunnerChats = f.sessions
+				f.sessions = newOpencodeSessions(orcaSessionStorePath("runner-" + runnerScopeHash(scope+f.agent)))
 			}
 		case *codexAppServerForwarder:
 			f.developerInstructions = runnerCodexDeveloperInstructions
@@ -316,7 +322,7 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 	}
 	registered = true
 	if regResp.BindingLimitReached {
-		fmt.Fprintln(os.Stderr, "[runner] 注册成功。已达到每人跨企业合计 10 个绑定的上限，离线也占名额。新增前请用 dws --profile <原企业> dev runner list --include-offline 查看，再用 dws --profile <原企业> dev runner unbind --binding-id <ID> 解绑闲置节点。")
+		fmt.Fprintln(os.Stderr, "[runner] 注册成功。跨企业合计 10 个绑定已满，离线也占名额。可在原企业对小钉说“看看我的本机节点”，核对后再说“解绑节点「旧电脑」”。也可用 dws --profile <原企业> dev runner list --include-offline 和 dev runner unbind --binding-id <ID>。")
 	}
 	w.startCompletionReplay(ctx)
 
@@ -400,6 +406,10 @@ func runRunnerWorker(parent context.Context, binding runnerBinding) error {
 		}
 	}
 
+	// Show the first useful action only once both sides of the stream are ready.
+	if hint := runnerReadyHint(binding.Name); hint != "" {
+		fmt.Fprintln(os.Stderr, hint)
+	}
 	if regResp.HasPendingTasks {
 		w.enqueueWakeup(runnerWakeup{DrainAll: true})
 	}
@@ -543,6 +553,124 @@ func (w *runnerWorker) handleWakeup(ctx context.Context, wake runnerWakeup) erro
 		wake.AssignmentID = ""
 		wake.ExpectedTaskID = ""
 	}
+}
+
+func runnerReadyHint(name string) string {
+	if name == "" || strconv.Quote(name) != `"`+name+`"` {
+		return ""
+	}
+	return fmt.Sprintf("「%s」已连接。在同一企业的小钉单聊里直接说“%s 帮我看看当前目录有哪些文件”。", name, name)
+}
+
+// Recheck the same Chat after a brief desktop disconnect, within the
+// original read deadline. No launch or send belongs in this recovery path.
+func (f *orcaForwarder) runnerHistory(ctx context.Context, id string, submitted bool) (orcaHistory, error) {
+	h, err := f.history(ctx, id, submitted)
+	if !f.localRunner || err == nil {
+		return h, err
+	}
+	select {
+	case <-ctx.Done():
+		return h, err
+	case <-time.After(300 * time.Millisecond):
+		return f.history(ctx, id, submitted)
+	}
+}
+
+// A successful wait can precede the final transcript update. Only re-read
+// an unchanged snapshot or an unfinished matching tail. Never re-send.
+func (f *orcaForwarder) runnerReplyEntries(ctx context.Context, id, prompt string, before []orcaEntry, h orcaHistory) ([]orcaEntry, error) {
+	for attempt := 0; ; attempt++ {
+		turn := h.newTurn(before, prompt)
+		pending := slices.Equal(h.Entries, before)
+		if turn != nil {
+			// A blank assistant placeholder after a tool is not a final answer.
+			pending = len(turn) == 0
+			if !pending {
+				last := turn[len(turn)-1]
+				pending = last.Kind == "tool" || (last.Kind == "message" && strings.EqualFold(last.Role, "assistant") && strings.TrimSpace(last.Text) == "")
+			}
+		}
+		if !pending || attempt == 2 {
+			return turn, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, &orcaTurnError{Code: orcaCodeReplyUnreadable, Submitted: true}
+		case <-time.After(time.Duration(attempt+1) * 200 * time.Millisecond):
+		}
+		var err error
+		h, err = f.runnerHistory(ctx, id, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// A fresh launch has no pre-send snapshot (nil). Orca also sets limited
+// when it shortens a tool result, even for a single complete turn. Accept
+// only that case. Existing chats still need overlap with their snapshot.
+func (h orcaHistory) freshToolTurn(prompt string) []orcaEntry {
+	if len(h.Entries) == 0 || len(h.Entries) >= orcaReadLimit {
+		return nil
+	}
+	first := h.Entries[0]
+	if first.Kind != "message" || first.Role != "user" || first.Shortened || first.Text != prompt {
+		return nil
+	}
+	shortTool := false
+	for _, e := range h.Entries[1:] {
+		if e.Kind == "tool" && e.Shortened {
+			shortTool = true
+		} else if e.Shortened || strings.EqualFold(e.Role, "user") {
+			return nil
+		}
+	}
+	if !shortTool {
+		return nil
+	}
+	return h.Entries[1:]
+}
+
+// Only match a single new occurrence. A truncated history must still overlap
+// the pre-send snapshot. Missing or ambiguous evidence never triggers a resend.
+func (h orcaHistory) newTurn(before []orcaEntry, prompt string) []orcaEntry {
+	entries := h.Entries
+	n := len(before)
+	if h.Limited && before == nil {
+		return h.freshToolTurn(prompt)
+	}
+	if h.Limited {
+		n = min(n, len(entries))
+		for n > 0 && !slices.Equal(before[len(before)-n:], entries[:n]) {
+			n--
+		}
+		if n == 0 {
+			return nil
+		}
+	} else if len(entries) < n || !slices.Equal(entries[:n], before) {
+		return nil
+	}
+	start, end := -1, len(entries)
+	for i := n; i < len(entries); i++ {
+		e := entries[i]
+		if e.Kind != "message" || !strings.EqualFold(e.Role, "user") {
+			continue
+		}
+		if start >= 0 && end == len(entries) {
+			end = i
+		}
+		if e.Text == prompt {
+			if start >= 0 {
+				return nil
+			}
+			start = i + 1
+		}
+	}
+	if start < 0 {
+		return nil
+	}
+	return entries[start:end]
 }
 
 func buildRunnerPrompt(task runnerClaimedTask) string {
@@ -694,6 +822,8 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 	)
 	emitProgress := func(p agentProgress) {
 		switch p.Kind {
+		case "orca_phase":
+			syncTaskEvent(runnerEventKindPhase, p.Status, p.Text, "", p.Text)
 		case "tool":
 			label := sanitizeRunnerSingleLine(p.Text, 120)
 			if p.Done || (p.Status != "" && p.Status != "running") {
@@ -756,6 +886,14 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 		var orcaErr *orcaTurnError
 		if errors.As(execErr, &orcaErr) {
 			code, msg = strings.ToUpper(orcaErr.Code), employeeOrcaTurnFailure(orcaErr).Reply
+			switch orcaErr.Code {
+			case orcaCodeTurnFenced:
+				msg = "原 Orca 会话已被替换，本轮结果待确认。请先在 Orca 核对，未自动重发。"
+			case orcaCodeSendRefused:
+				msg = "Orca 拒绝了本轮消息，请在原会话检查 Agent 状态。本轮未执行。"
+			case orcaCodePermissionPending:
+				msg = "上次检查时 Orca 正等待授权，本轮结果待确认。请到原会话处理，避免重复执行。"
+			}
 			fmt.Fprintf(os.Stderr, "[runner] orca task=%s code=%s submitted=%t\n", runnerScopeHash(task.TaskID)[:12], code, orcaErr.Submitted)
 		} else if errors.Is(execErr, context.DeadlineExceeded) {
 			code, msg = "TASK_TIMEOUT", "task deadline exceeded"
@@ -763,6 +901,9 @@ func (w *runnerWorker) executeTask(parent context.Context, task runnerClaimedTas
 			code, msg = "AGENT_BACKEND_ERROR", "local agent backend failed"
 		} else if errors.Is(execErr, errRunnerResumeStrictFailed) || errors.Is(execErr, errCodexEmployeeResumeFailed) {
 			code, msg = "RESUME_FAILED", "strict session resume failed"
+			if w.binding.Channel == "orca" {
+				msg = "无法恢复原 Orca 会话，本轮未发送。请核对原工作区和 Agent，恢复原 Chat 后重试，或明确说“新开会话”。"
+			}
 		}
 		w.logError("execute", task.TaskID, code, execErr)
 		w.completeTask(task, "failed", "", code, msg, meta)
@@ -796,16 +937,26 @@ func (w *runnerWorker) forwardTurn(ctx context.Context, key, id string, task run
 	}
 	defer release()
 	s := runnerSessions(w.fwd, key)
-	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict)
+	_, orca := w.fwd.(*orcaForwarder)
+	// Even an implicit Orca hint is a specific chat. A missing local proof
+	// must not silently fall through to an unrelated mapping or a launch.
+	restore, err := w.prepareRunnerResumeSession(s, id, task.ResumeStrict || (orca && id != ""))
 	if err != nil {
 		return "", "", err
 	}
-	turn := runnerTurn{}
+	turn := runnerTurn{progress: emit}
 	if task.ResumeStrict {
 		turn.strictID = id
 	}
 	reply, err := runRunnerForwardTurn(context.WithValue(ctx, runnerTurnKey{}, turn), w.fwd, key, buildRunnerPrompt(task), emit)
 	actual := s.currentID()
+	var turnErr *orcaTurnError
+	if orca && actual != "" && errors.As(err, &turnErr) && turnErr.Code == orcaCodeTurnFenced {
+		s.mu.Lock()
+		w.issued[actual] = "fenced"
+		saveConvSessionMap(s.issuedPath(), w.issued)
+		s.mu.Unlock()
+	}
 	if err == nil && task.ResumeStrict && actual != id {
 		err = errRunnerResumeStrictFailed
 	}
@@ -902,13 +1053,16 @@ func (w *runnerWorker) prepareRunnerResumeSession(s runnerSessionMap, id string,
 		// Import live links from installations predating the independent history.
 		oldSize := len(w.issued)
 		for _, existing := range s.ids {
-			if existing != "" {
+			if existing != "" && w.issued[existing] == "" {
 				w.issued[existing] = "1"
 			}
 		}
 		if len(w.issued) != oldSize {
 			saveConvSessionMap(s.issuedPath(), w.issued)
 		}
+	}
+	if w.issued[id] == "fenced" || (id == "" && w.issued[s.ids[s.key]] == "fenced") {
+		return nil, errRunnerResumeStrictFailed
 	}
 	if id == "" || w.issued[id] == "" {
 		if strict {

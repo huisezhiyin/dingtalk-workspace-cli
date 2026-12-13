@@ -17,8 +17,10 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/auth"
@@ -263,4 +265,59 @@ func TestCrossPlatformCoverageRunnerMCPBridgeClient(t *testing.T) {
 	if owner, err := runnerCurrentOwner(); err != nil || owner.selector != "c1:u1" {
 		t.Fatalf("runnerCurrentOwner = (%+v, %v)", owner, err)
 	}
+}
+
+func TestRunnerTransientBindingLookup(t *testing.T) {
+	const missing = `{"success":false,"errorCode":"RUNNER_NOT_FOUND","errorMsg":"runner binding not found"}`
+	const ok = `{"success":true,"data":{"cancelRequested":true}}`
+	caller := &runnerFakeMCPCaller{}
+	InitDepsForTest(t, caller)
+	synctest.Test(t, func(t *testing.T) {
+		for _, tool := range []string{runnerToolClaim, runnerToolStart, runnerToolHeartbeat, runnerToolEvent, runnerToolComplete, runnerToolUnregister, runnerToolRegister, runnerToolList} {
+			caller.calls = nil
+			caller.responses = map[string][]string{tool: {missing, missing, ok}}
+			var req any = runnerEventRequest{BindingID: "fixture", TaskID: "t", AssignmentID: "a", Seq: 2}
+			if tool == runnerToolUnregister {
+				req = runnerUnregisterRequest{BindingID: "fixture", Reason: "shutdown"}
+			}
+			var out runnerEventData
+			err := callRunnerMCP(t.Context(), tool, req, &out)
+			if tool == runnerToolRegister || tool == runnerToolList {
+				if err == nil || len(caller.calls) != 1 {
+					t.Fatal(tool, err)
+				}
+				continue
+			}
+			if err != nil || !out.CancelRequested || len(caller.calls) != 3 || !reflect.DeepEqual(caller.calls[0], caller.calls[2]) {
+				t.Fatal(tool, err, caller.calls)
+			}
+		}
+		for _, test := range []struct {
+			code, msg string
+			calls     int
+		}{
+			{runnerErrRunnerNotFound, "runner binding not found", 4},
+			{runnerErrRunnerNotFound, "runner binding is not active", 1},
+			{runnerErrRunnerRevoked, "runner binding not found", 1},
+			{runnerErrOrgForbidden, "denied", 1},
+			{runnerErrUnauthorized, "denied", 1},
+		} {
+			caller.calls = nil
+			failure := &apperrors.Error{Message: test.msg, ServerDiag: apperrors.ServerDiagnostics{ServerErrorCode: test.code}}
+			caller.errs = map[string]error{runnerToolEvent: failure}
+			_, err := newRunnerBridgeClient().ReportEvent(t.Context(), runnerEventRequest{BindingID: "fixture"})
+			if !errors.Is(err, failure) || len(caller.calls) != test.calls {
+				t.Fatal(test, err, len(caller.calls))
+			}
+		}
+		caller.errs = nil
+		caller.calls = nil
+		caller.responses = map[string][]string{runnerToolClaim: {missing, ok}}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err := newRunnerBridgeClient().Claim(ctx, runnerClaimRequest{BindingID: "fixture"})
+		if !errors.Is(err, context.Canceled) || len(caller.calls) != 1 {
+			t.Fatal("cancelled lookup retried", err)
+		}
+	})
 }

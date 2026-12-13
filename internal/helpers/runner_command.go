@@ -40,6 +40,7 @@ const (
 换企业时，在目标企业重新 connect，省略 --binding-id。原企业的节点和会话不会迁移，解绑也不会转移 ID 归属。
 每人跨企业合计最多 10 个 DWS Runner 绑定。离线仍占名额，同一绑定重连不重复计数。
 达到上限后，在闲置节点所属企业查看并解绑，再连接新节点。列表里的 disabled 和 revoked 记录不占名额。
+可对原企业的小钉说“看看我的本机节点”，核对并停止闲置节点后，再说“解绑节点「旧电脑」”。旧版可使用下方命令。
 
   dws --profile <corpId:userId> dev runner connect --type dq --channel opencode --name my-mac
   dws --profile <corpId:userId> dev runner list --include-offline
