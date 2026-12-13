@@ -58,13 +58,67 @@ esac''')
         path.write_text("#!/bin/sh\n" + body + "\n")
         path.chmod(0o700)
 
-    def invoke(self, *args, ok=True):
-        p = subprocess.run(["/bin/zsh", "-f", self.script, *args, "--workdir", self.work],
+    def invoke(self, *args, ok=True, default_dir=False):
+        opts = [] if default_dir else ["--workdir", self.work]
+        p = subprocess.run(["/bin/zsh", "-f", self.script, *args, *opts],
                            env=self.env, text=True, capture_output=True, timeout=10)
         self.assertEqual(p.returncode == 0, ok, p.stderr)
         if not ok:
             self.assertFalse(self.log.exists())
         return p.stdout + p.stderr
+
+    def test_workspace_names_and_legacy_reconnect(self):
+        legacy = self.home / "Orca-Demo"
+        legacy.mkdir()
+        args = ["check", "--org", "钉钉", "--channel"]
+        self.assertIn(str(legacy), self.invoke(*args, "orca", default_dir=True))
+        base = self.home / "Library/Application Support/DingTalkQ"
+        for channel, name in [("codex", "Runner"), ("orca", "Orca-DingTalkQ-Bridge")]:
+            (base / name).mkdir(parents=True)
+            self.assertIn(str(base / name), self.invoke(*args, channel, default_dir=True))
+        self.assertTrue(legacy.is_dir())
+
+    def test_auto_uses_host_or_only_choice_and_keeps_explicit_targets(self):
+        args = ["check", "--org", "钉钉", "--channel"]
+        self.assertIn("DingTalkQ-codex", self.invoke(*args, "auto"))
+        data = json.loads(self.env["DETECT"])
+        data["data"]["items"].append(dict(channel="opencode", installed=True, path="/bin/sh"))
+        self.env["DETECT"] = json.dumps(data)
+        self.assertIn("codex、opencode", self.invoke(*args, "auto", ok=False))
+        data["data"]["detectedChannel"] = "opencode"
+        self.env["DETECT"] = json.dumps(data)
+        self.assertIn("DingTalkQ-opencode", self.invoke(*args, "auto"))
+        self.env["DWS_AGENT_CHANNEL"] = "pi"
+        self.assertIn("未改派", self.invoke(*args, "auto", ok=False))
+        self.assertIn("DingTalkQ-codex", self.invoke(*args, "codex"))
+        self.assertIn("Orca-OpenCode2", self.invoke(*args, "auto", "--agent", "opencode2"))
+        self.invoke("start", "--channel", "auto", ok=False)
+        self.assertFalse(self.log.exists())
+
+    def test_status_auto_and_binding_guidance(self):
+        self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=[
+            dict(name="old", channel="codex", online=False, state="ready")])))
+        self.assertIn("old", self.invoke("status", "--org", "钉钉", "--channel", "auto"))
+        help_text = self.invoke("check", "--org", "钉钉", "--agent", "opencode2")
+        self.assertIn("Orca / OpenCode 2", help_text)
+        self.assertIn("尚未连接", help_text)
+        for phrase in ("1+2", "引用回复", "看看我的本机节点", "解绑"):
+            self.assertNotIn(phrase, help_text)
+        self.assertNotIn("other", self.invoke("check", "--org", "missing", ok=False))
+        self.assertFalse(self.log.exists())
+
+    def test_only_show_management_help_for_conflicts(self):
+        self.assertNotIn("--profile", self.invoke("check", "--channel", "auto", ok=False))
+        items = [dict(name="办公电脑", channel="codex", online=False)] * 2
+        self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=items)))
+        hint = self.invoke("check", "--org", "钉钉", "--name", "办公电脑", "--channel", "codex", ok=False)
+        self.assertIn("看看我的本机节点", hint)
+        self.assertNotIn("binding", hint)
+
+    def test_sole_orca_agent_without_default(self):
+        self.executable("orca", """echo '{"ok":true,"result":{"agents":[{"id":"opencode2"}]}}' """)
+        self.assertIn("Orca-OpenCode2", self.invoke("check", "--org", "钉钉", "--channel", "orca"))
+        self.invoke("start", "--org", "钉钉", "--agent", "codex", ok=False)
 
     def test_direct_channels_do_not_use_orca(self):
         self.executable("orca", 'touch "$HOME/orca-called"; exit 1')

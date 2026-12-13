@@ -2,9 +2,13 @@
 
 先说明任务以本机 Agent 的权限运行。试用包需要 Apple 芯片、macOS 15+ 和 jq。已在线先核对连接，能复用就直接给用法。仅检查时用现有可信的 DWS 和下方只读命令，不下载、不注册、不添加目录。
 
+## 已有本地完整 Skill
+
+已校验的本地 Skill 自带 scripts/setup.zsh 时优先用它，先执行 prepare 并记录目录。已有连接先按下文核实复用。新接入只传已知条件，单一有效身份和唯一默认 Agent 都不再询问。用户只说“把这台电脑接到小钉”且尚无目标时，用 `check --channel auto`。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。仅拿到网页链接时用下方固定版本，旧脚本须显式指定渠道。
+
 ## 准备
 
-首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261213-df3c777)。包名和随包示例目录沿用早期 Orca 命名，直连无需 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
+首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261213-df3c777)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
 
 ```sh
 (
@@ -24,8 +28,16 @@
 
 1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 .profile 设为 profile。多个候选、无权限或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
 2. 用 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查所有渠道。对照这台机器的连接窗口或登录项，核实身份、节点、渠道、目录及任务。若唯一匹配且已就绪，复用并按 references/usage.md 回复。同名归属不清、有任务或设置冲突时停下核对。显式 bindingId 按 references/nodes.md 处理。
-3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。选定渠道后将其 ID 设为 channel，如 codex、claudecode 或 opencode。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。仅选 orca 时读 references/orca.md。
-4. 用户指定目录用实际绝对路径，否则重连沿用原目录，首次试用用 `work="$dir/Orca-Demo"`。示例目录也有本机权限。不要把真实项目作为默认试验场。
+3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。选定渠道后将其 ID 设为 channel，如 codex、claudecode 或 opencode。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。
+4. 用户指定目录就用其绝对路径。已有连接沿用原目录，保留原来的 Orca-Demo、节点名及会话。首次使用时，在用户授权的安装目录里新建空工作区，保持名称稳定。不要自动移动旧项目或覆盖文件。示例目录也有本机权限。
+
+```zsh
+work="$HOME/Library/Application Support/DingTalkQ/Runner"
+if [[ $channel == orca ]]; then work="$HOME/Library/Application Support/DingTalkQ/Orca-DingTalkQ-Bridge"; fi
+mkdir -p "$work"
+```
+
+确定 work 后，只有 Orca 渠道再按 references/orca.md 核对工作区和内部 Agent。
 
 ## 先检查再启动
 

@@ -21,7 +21,7 @@ case "$action" in
   prepare|detect|check|start|status|login-agent) shift ;;
   *) fail '用法：setup.zsh prepare | detect | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--channel 渠道] [--agent Orca内部ID] [--workdir 目录] [--name 节点名]' ;;
 esac
-org='' selector='' channel='' agent='' node='' work="$dir/Orca-Demo"
+org='' selector='' channel='' agent='' node='' work=''
 while (( $# )); do
   [[ -n ${2:-} && $2 != --* ]] || fail "缺少参数值 $1"
   case "$1" in
@@ -51,6 +51,8 @@ if [[ $action == prepare && ! -e $dir && ! -L $dir ]]; then
   verify "$tmp/out/$bundle/dws-runner" "$bin_sha"
   /usr/bin/codesign --verify --strict "$tmp/out/$bundle/dws-runner"
   [[ ! -e $dir && ! -L $dir ]] || fail '安装目录已存在，请重新检查。'
+  # Only new installations get new default workspaces. Do not rename an open project.
+  mkdir -p "${base:h}/Runner" "${base:h}/Orca-DingTalkQ-Bridge"
   mv "$tmp/out/$bundle" "$dir"
 fi
 [[ -d $dir && ! -L $dir && -x $cli ]] || fail '请先执行 prepare。已有目录不完整时请保留原目录，核对后再处理。'
@@ -63,8 +65,9 @@ fi
 profiles=$("$cli" profile list -f json | jq -ce '[.profiles[] | select(.status=="active" and (.profile|length)>0)]') || fail '无法查询身份，请检查 DWS 登录。'
 matches=$(jq -c --arg org "$org" --arg s "$selector" '[.[]|select(($org=="" or .corpName==$org) and ($s=="" or .profile==$s))]' <<<"$profiles")
 if [[ $(jq length <<<"$matches") != 1 ]]; then
-  jq -r '.[]|"\(.corpName) / \(.userName) · 企业尾号 \(.corpId[-4:]) · 账号尾号 \(.userId[-4:])"' <<<"$profiles" >&2
-  fail '未匹配唯一有效账号。请核对小钉单聊所在企业及账号，缺失时请登录。'
+  [[ $(jq length <<<"$matches") != 0 ]] || fail '未找到匹配的有效账号。请登录小钉所在企业，未切换企业。'
+  jq -r '.[]|"\(.corpName) / \(.userName) · 企业尾号 \(.corpId[-4:]) · 账号尾号 \(.userId[-4:])"' <<<"$matches" >&2
+  fail '有多个有效账号。请选择小钉所在的企业和账号。'
 fi
 selector=$(jq -er '.[0].profile' <<<"$matches")
 jq -r '.[0]|"当前企业 \(.corpName) · 账号尾号 \(.userId[-4:])"' <<<"$matches"
@@ -75,6 +78,7 @@ if [[ $action == detect ]]; then
 fi
 # Older callers selected Orca explicitly through --agent.
 if [[ -n $agent ]]; then
+  [[ $channel != auto ]] || channel=orca
   channel=${channel:-orca}
   [[ $channel == orca ]] || fail '--agent 仅用于 Orca 内部的 Agent。'
 fi
@@ -87,10 +91,31 @@ if ! result=$("${runner[@]}" list --include-offline -f json 2>&1); then
 fi
 items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
 if [[ $action == status ]]; then
+  [[ $channel != auto ]] || channel=''
   jq --arg n "$node" --arg c "$channel" '[.[]|select(($c=="" or .channel==$c) and ($n=="" or .name==$n))|{name,channel,state,online,activeTasks,workspaceName}]' <<<"$items"
   exit 0
 fi
-[[ -d $work ]] || fail '工作目录不存在。'
+# Auto is opt-in. A configured channel must never fall through to a different
+# installed executable. The detected host is a signal, not an install-order rank.
+detected=''
+if [[ $channel == auto ]]; then
+  detected=$("${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data|select(.items|type=="array")') || fail '无法识别本机工具，未连接。'
+  channel=${DWS_AGENT_CHANNEL:-}
+  if [[ -z $channel || $channel == auto ]]; then
+    channel=$(jq -r '.detectedChannel // ""' <<<"$detected")
+  fi
+  if [[ -z $channel ]]; then
+    choices=$(jq -c '[.items[] | select(.installed==true) | .channel | select(test("^(codex|claudecode|codebuddy|opencode|pi|qoder|qoderwork|workbuddy|orca)$"))] | unique' <<<"$detected")
+    channel=$(jq -er 'select(length==1)|.[0]' <<<"$choices") || fail "无法唯一确定本机工具。可用渠道 $(jq -r 'join("、")' <<<"$choices")。请选择要用的工具。"
+  fi
+fi
+if [[ -z $work ]]; then
+  work="${base:h}/Runner"
+  [[ $channel != orca ]] || work="${base:h}/Orca-DingTalkQ-Bridge"
+  # Reuse legacy installations without moving a project or its chats.
+  if [[ ! -d $work && -d "$dir/Orca-Demo" ]]; then work="$dir/Orca-Demo"; fi
+fi
+[[ -d $work ]] || fail '工作目录不存在，请用 --workdir 指定。'
 work=${work:A}
 [[ -z ${DWS_AGENT_CMD:-} ]] || fail '指定渠道不能与自定义命令混用，请核对 DWS_AGENT_CMD。'
 extra=()
@@ -103,7 +128,7 @@ case "$channel" in
     orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null || fail '请确认 Orca 已启动并打开所选目录。'
     agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
     if [[ -z $agent ]]; then
-      agent=$(jq -er '[.[]|select(.default==true)]|select(length==1)|.[0].id' <<<"$agents") || fail '未找到唯一默认 Agent，请用 --agent 指定。'
+      agent=$(jq -er 'if length==1 then . else [.[]|select(.default==true)] end|select(length==1)|.[0].id' <<<"$agents") || fail '请在 Orca 里选择要使用的工具。'
     fi
     [[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
     if [[ -z $node ]]; then
@@ -117,28 +142,34 @@ case "$channel" in
     extra=(--orca-agent "$agent")
     executable=${commands[orca]}
     display="Orca / $agent"
+    [[ $agent != opencode2 ]] || display='Orca / OpenCode 2'
     ;;
   claudecode|codebuddy|codex|opencode|pi|qoder|qoderwork|workbuddy)
-    executable=$("${runner[@]}" detect -f json | jq -er --arg c "$channel" \
-      'select(.ok==true)|.data.items[]|select(.channel==$c and .installed==true)|.path|select(type=="string" and length>0)') ||
+    if [[ -z $detected ]]; then
+      detected=$("${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data') || fail '无法检测本机工具。'
+    fi
+    executable=$(jq -er --arg c "$channel" \
+      '.items[]|select(.channel==$c and .installed==true)|.path|select(type=="string" and length>0)' <<<"$detected") ||
       fail "未检测到可用的 $channel，未改派。"
     [[ $executable == /* && -x $executable ]] || fail "无法执行 $channel，请核对本机安装。"
     node=${node:-DingTalkQ-$channel}
     display=$channel
     ;;
-  '') fail '请先 detect，再用 --channel 指定本机渠道。' ;;
+  '') fail '使用 --channel auto 自动选择，或直接指定本机工具。' ;;
   *) fail '此助手不支持该渠道，请核对渠道指南。' ;;
 esac
-print -r -- "小钉（DingTalkQ） · $node · $display · $work"
+print -r -- "$node  ·  $display"
+print -r -- "工作目录  $work"
 if jq -e --arg n "$node" 'any(.[]; .name==$n and (.online==true or (.activeTasks//0)>0))' <<<"$items" >/dev/null; then
-  fail '同名节点在线或有任务，未重复启动。请用 status 核对原连接。'
+  fail '同名节点在线或有任务，未重复启动。请先核对原连接。'
 fi
 if jq -e --arg n "$node" --arg c "$channel" '[.[]|select(.name==$n)]|length>1 or any(.[];.channel!=$c)' <<<"$items" >/dev/null; then
-  fail '同名节点不唯一或渠道不同，请核对旧绑定或另取名字。'
+  fail '同名节点不唯一或渠道不同，未连接。可对原企业的小钉说“看看我的本机节点”，确认后再指定要解绑的闲置节点。'
 fi
 args=("${runner[@]}" connect --channel "$channel" "${extra[@]}" --name "$node" --agent-workdir "$work")
 case "$action" in
-  check) print -r -- "节点查询和 $display 预检通过，未连接。" ;;
+  check)
+    print -r -- "预检通过，尚未连接。" ;;
   start) exec "${args[@]}" --yes ;;
   login-agent)
     # Only on explicit request. Store arguments as data; never interpolate them into shell code.
