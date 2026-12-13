@@ -154,7 +154,9 @@ esac''')
         self.assertIn("同名", self.invoke("start", "--name", "家", "--profile", "a:u", "--channel", "codex", ok=False))
 
     def test_offline_reconnect_requires_consistent_channel(self):
-        row = dict(name="办公", channel="codex", online=False)
+        row = dict(name="办公", channel="codex", online=False, state="ready")
+        disabled_codex = dict(name="办公", channel="codex", online=False, state="disabled")
+        revoked_codex = dict(name="办公", channel="codex", online=False, state="revoked")
         args = ["start", "--org", "钉钉", "--name", "办公", "--channel"]
         self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=[row, row])))
         self.assertIn("不唯一", self.invoke(*args, "codex", ok=False))
@@ -162,6 +164,22 @@ esac''')
         self.assertIn("渠道不同", self.invoke(*args, "orca", ok=False))
         self.invoke(*args, "codex")
         self.assertNotIn("--binding-id", self.log.read_text())
+        self.log.unlink()
+        # Disabled/revoked history must not block channel switch or single active reconnect.
+        self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=[disabled_codex, revoked_codex])))
+        self.invoke(*args, "orca")
+        self.log.unlink()
+        self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=[row, disabled_codex])))
+        self.invoke(*args, "codex")
+        self.log.unlink()
+
+    def test_opencode2_displays_internal_id_and_prepare_creates_default_workspaces(self):
+        out = self.invoke("check", "--org", "钉钉", "--agent", "opencode2")
+        self.assertIn("Orca / OpenCode 2 (opencode2)", out)
+        self.invoke("prepare", default_dir=True)
+        base = self.home / "Library/Application Support/DingTalkQ"
+        self.assertTrue((base / "Runner").is_dir())
+        self.assertTrue((base / "Orca-DingTalkQ-Bridge").is_dir())
 
     def test_direct_login_item(self):
         self.invoke("login-agent", "--profile", "a:u", "--channel", "codex")

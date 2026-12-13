@@ -5,10 +5,10 @@ umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
 export DWS_NO_UPDATE_CHECK=1
 base="$HOME/Library/Application Support/DingTalkQ/Orca"
-bundle=DWS-Orca-Mac-arm64-df3c777
-release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261213-df3c777
-zip_sha=e2ee7e26cc0b26c1784a47d893597c4dc7a1cbb63e2e9e911f9b325f42d879ba
-bin_sha=7d68e92b6614be8d0640a0d4354739b26fea8ec21db6b0da32f79d76e0f3a3eb
+bundle=DWS-Orca-Mac-arm64-8df143a
+release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261213-8df143a
+zip_sha=2044349ff61d0db7a64fca24531aae0d7d6bf3906ea698e6c12617a9938d08ab
+bin_sha=deca51be43ca622db88783eee476b8847d0c0b52d5f2392ff573daa54aa349d4
 dir="$base/$bundle"
 cli="$dir/dws-runner"
 fail() { print -ru2 -- "$*"; exit 1; }
@@ -38,7 +38,7 @@ done
 [[ -z $node || ( $node != -* && $node != *[[:cntrl:]]* && $node == *[^[:space:]]* ) ]] || fail '无效的节点名。'
 [[ -z $org || -z $selector ]] || fail '请只指定一种身份选择方式。'
 [[ $org != 钉钉 ]] || org=企业AI事业部
-[[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64) == 1 && $(sw_vers -productVersion) == <15->.* ]] || fail '需要 Apple 芯片 Mac 和 macOS 15 或更高版本。'
+[[ $(uname -s) == Darwin && $(/usr/sbin/sysctl -n hw.optional.arm64) == 1 && $(sw_vers -productVersion) == <15->(|.*) ]] || fail '需要 Apple 芯片 Mac 和 macOS 15 或更高版本。'
 command -v jq >/dev/null || fail '缺少 jq。'
 if [[ $action == prepare && ! -e $dir && ! -L $dir ]]; then
   mkdir -p "$base"
@@ -59,6 +59,9 @@ fi
 verify "$cli" "$bin_sha"
 /usr/bin/codesign --verify --strict "$cli"
 if [[ $action == prepare ]]; then
+  if [[ ! -d "$dir/Orca-Demo" ]]; then
+    mkdir -p "${base:h}/Runner" "${base:h}/Orca-DingTalkQ-Bridge"
+  fi
   print -r -- "$dir"
   exit 0
 fi
@@ -66,11 +69,11 @@ profiles=$("$cli" profile list -f json | jq -ce '[.profiles[] | select(.status==
 matches=$(jq -c --arg org "$org" --arg s "$selector" '[.[]|select(($org=="" or .corpName==$org) and ($s=="" or .profile==$s))]' <<<"$profiles")
 if [[ $(jq length <<<"$matches") != 1 ]]; then
   [[ $(jq length <<<"$matches") != 0 ]] || fail '未找到匹配的有效账号。请登录小钉所在企业，未切换企业。'
-  jq -r '.[]|"\(.corpName) / \(.userName) · 企业尾号 \(.corpId[-4:]) · 账号尾号 \(.userId[-4:])"' <<<"$matches" >&2
+  jq -r '.[]|"\(.corpName // "") / \(.userName // "") · 企业尾号 \((.corpId // "")[-4:]) · 账号尾号 \((.userId // "")[-4:])"' <<<"$matches" >&2
   fail '有多个有效账号。请选择小钉所在的企业和账号。'
 fi
 selector=$(jq -er '.[0].profile' <<<"$matches")
-jq -r '.[0]|"当前企业 \(.corpName) · 账号尾号 \(.userId[-4:])"' <<<"$matches"
+jq -r '.[0]|"当前企业 \(.corpName // "") · 账号尾号 \((.userId // "")[-4:])"' <<<"$matches"
 runner=("$cli" --profile "$selector" dev runner)
 if [[ $action == detect ]]; then
   "${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data|{detectedChannel,installedChannels}'
@@ -142,7 +145,7 @@ case "$channel" in
     extra=(--orca-agent "$agent")
     executable=${commands[orca]}
     display="Orca / $agent"
-    [[ $agent != opencode2 ]] || display='Orca / OpenCode 2'
+    [[ $agent != opencode2 ]] || display='Orca / OpenCode 2 (opencode2)'
     ;;
   claudecode|codebuddy|codex|opencode|pi|qoder|qoderwork|workbuddy)
     if [[ -z $detected ]]; then
@@ -163,7 +166,7 @@ print -r -- "工作目录  $work"
 if jq -e --arg n "$node" 'any(.[]; .name==$n and (.online==true or (.activeTasks//0)>0))' <<<"$items" >/dev/null; then
   fail '同名节点在线或有任务，未重复启动。请先核对原连接。'
 fi
-if jq -e --arg n "$node" --arg c "$channel" '[.[]|select(.name==$n)]|length>1 or any(.[];.channel!=$c)' <<<"$items" >/dev/null; then
+if jq -e --arg n "$node" --arg c "$channel" '[.[]|select(.name==$n and .state!="disabled" and .state!="revoked")]|length>1 or any(.[];.channel!=$c)' <<<"$items" >/dev/null; then
   fail '同名节点不唯一或渠道不同，未连接。可对原企业的小钉说“看看我的本机节点”，确认后再指定要解绑的闲置节点。'
 fi
 args=("${runner[@]}" connect --channel "$channel" "${extra[@]}" --name "$node" --agent-workdir "$work")
