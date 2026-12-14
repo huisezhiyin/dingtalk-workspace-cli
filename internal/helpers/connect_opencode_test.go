@@ -22,6 +22,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -585,5 +587,75 @@ func TestOpencodeForwarderResetKeepsServerSession(t *testing.T) {
 	}
 	if got := f.sessions.id("conv-1"); got != "" {
 		t.Fatalf("session after /new = %q, want empty", got)
+	}
+}
+
+func TestOpencodeServerServeArgsPureCompatibility(t *testing.T) {
+	origProbe := opencodeServeSupportsPure
+	t.Cleanup(func() { opencodeServeSupportsPure = origProbe })
+
+	probes := 0
+	opencodeServeSupportsPure = func(context.Context, string, []string) bool {
+		probes++
+		return true
+	}
+	s := newOpencodeServer("opencode", nil, "", false)
+	got := s.serveArgs(context.Background(), 4321)
+	wantPure := []string{"serve", "--pure", "--hostname", "127.0.0.1", "--port", "4321"}
+	if !reflect.DeepEqual(got, wantPure) {
+		t.Fatalf("serveArgs(pure=true) = %v, want %v", got, wantPure)
+	}
+	_ = s.serveArgs(context.Background(), 4322)
+	if probes != 1 {
+		t.Fatalf("probe count = %d, want 1 (cached per server)", probes)
+	}
+
+	probes = 0
+	opencodeServeSupportsPure = func(context.Context, string, []string) bool {
+		probes++
+		return false
+	}
+	s2 := newOpencodeServer("opencode", nil, "", false)
+	got2 := s2.serveArgs(context.Background(), 4321)
+	wantV2 := []string{"serve", "--hostname", "127.0.0.1", "--port", "4321"}
+	if !reflect.DeepEqual(got2, wantV2) {
+		t.Fatalf("serveArgs(pure=false) = %v, want %v", got2, wantV2)
+	}
+	_ = s2.serveArgs(context.Background(), 4322)
+	if probes != 1 {
+		t.Fatalf("probe count = %d, want 1 (cached per server)", probes)
+	}
+
+	for _, tc := range []struct {
+		help string
+		want bool
+	}{
+		{"FLAGS\n  --pure  Disable user config\n  --port integer\n", true},
+		{"USAGE: opencode serve [--pure] --port <n>", true},
+		{"FLAGS\n  --pure=true\n", true},
+		{"FLAGS\n  --pure-mode\n", false},
+		{"FLAGS\n  --hostname string\n  --port integer\n  --cors string\n  --service\n  --stdio\n", false},
+	} {
+		if got := opencodeHelpMentionsFlag(tc.help, "--pure"); got != tc.want {
+			t.Fatalf("opencodeHelpMentionsFlag(%q) = %v, want %v", tc.help, got, tc.want)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		dir := t.TempDir()
+		withPure := filepath.Join(dir, "opencode-v1")
+		withoutPure := filepath.Join(dir, "opencode-v2")
+		if err := os.WriteFile(withPure, []byte("#!/bin/sh\necho 'FLAGS\n  --pure\n  --port integer'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(withoutPure, []byte("#!/bin/sh\necho 'FLAGS\n  --hostname string\n  --port integer'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if !probeOpencodeServePure(context.Background(), withPure, nil) {
+			t.Fatal("expected v1 stub with --pure to report true")
+		}
+		if probeOpencodeServePure(context.Background(), withoutPure, nil) {
+			t.Fatal("expected v2 stub without --pure to report false")
+		}
 	}
 }

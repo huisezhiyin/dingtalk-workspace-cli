@@ -46,6 +46,7 @@ const (
 	// detection stays snappy even though the shared http.Client has no overall
 	// deadline (message turns rely on the per-turn ctx instead).
 	opencodeHealthProbeTimeout = 10 * time.Second
+	opencodeHelpProbeTimeout   = 3 * time.Second
 )
 
 var errOpencodeSessionMissing = errors.New("opencode session missing")
@@ -55,6 +56,7 @@ var (
 	opencodeAbsPath           = filepath.Abs
 	opencodeFreeLocalPort     = freeLocalPort
 	opencodeExecCommand       = exec.Command
+	opencodeServeSupportsPure = probeOpencodeServePure
 	opencodeRandRead          = rand.Read
 	opencodeWaitHealthy       = func(s *opencodeServer, ctx context.Context, client *opencodeHTTPClient) error {
 		return s.waitHealthy(ctx, client)
@@ -226,6 +228,8 @@ type opencodeServer struct {
 	workDir            string
 	yolo               bool
 	mu                 sync.Mutex
+	pureChecked        bool
+	supportsPure       bool
 	baseURL            string
 	password           string
 	cmd                *exec.Cmd
@@ -267,7 +271,7 @@ func (s *opencodeServer) ensure(ctx context.Context) (*opencodeHTTPClient, error
 	}
 	password := randomHex(24)
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
-	cmd := opencodeExecCommand(s.bin, "serve", "--pure", "--hostname", "127.0.0.1", "--port", fmt.Sprint(port))
+	cmd := opencodeExecCommand(s.bin, s.serveArgs(ctx, port)...)
 	if s.workDir != "" {
 		cmd.Dir = s.workDir
 	}
@@ -295,6 +299,48 @@ func (s *opencodeServer) ensure(ctx context.Context) (*opencodeHTTPClient, error
 		return nil, err
 	}
 	return client, nil
+}
+
+func (s *opencodeServer) serveArgs(ctx context.Context, port int) []string {
+	if !s.pureChecked {
+		supported := opencodeServeSupportsPure(ctx, s.bin, s.env)
+		s.supportsPure = supported
+		if ctx.Err() == nil {
+			s.pureChecked = true
+		}
+	}
+	args := []string{"serve"}
+	if s.supportsPure {
+		args = append(args, "--pure")
+	}
+	return append(args, "--hostname", "127.0.0.1", "--port", fmt.Sprint(port))
+}
+
+func probeOpencodeServePure(ctx context.Context, bin string, extraEnv []string) bool {
+	if strings.TrimSpace(bin) == "" {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, opencodeHelpProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, bin, "serve", "--help")
+	if len(extraEnv) > 0 {
+		cmd.Env = append(append([]string{}, os.Environ()...), extraEnv...)
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return opencodeHelpMentionsFlag(string(out), "--pure")
+}
+
+func opencodeHelpMentionsFlag(help, flag string) bool {
+	for _, field := range strings.Fields(help) {
+		token := strings.Trim(field, "[](),")
+		if token == flag || strings.HasPrefix(token, flag+"=") {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *opencodeServer) commandEnv(password string) []string {

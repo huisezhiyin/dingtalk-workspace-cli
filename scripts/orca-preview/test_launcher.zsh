@@ -32,6 +32,15 @@ cat > "$tmp/orca" <<'SH'
 #!/bin/sh
 case "$1 $2" in
   "agent installed")
+    if [ -n "${ONLY_WORKTREE:-}" ]; then
+      matched=0
+      for arg in "$@"; do
+        if [ "$arg" = "path:$ONLY_WORKTREE" ]; then matched=1; fi
+      done
+      if [ "$matched" -eq 0 ]; then
+        echo '{"ok":false,"error":{"code":"selector_not_found"}}'; exit 1
+      fi
+    fi
     if [ -n "$MISSING" ] && [ ! -e "$HOME/added" ]; then
       echo '{"ok":false,"error":{"code":"selector_not_found"}}'; exit 1
     fi
@@ -85,5 +94,13 @@ grep -q 看看我的本机节点 "$tmp/out"
 export ITEMS='[{"name":"Orca-OpenCode2","channel":"codex","state":"disabled","online":false,"activeTasks":0},{"name":"Orca-OpenCode2","channel":"codex","state":"revoked","online":false,"activeTasks":0}]'
 run_preview --org 钉钉 </dev/null
 grep -qx 'Orca-OpenCode2' "$HOME/args"
+rm "$HOME/args"
+mkdir -p "$tmp/real-proj"
+ln -s "$tmp/real-proj" "$tmp/link-proj"
+ONLY_WORKTREE="${tmp}/link-proj" run_preview --org 钉钉 "$tmp/link-proj" </dev/null
+grep -Fqx "${tmp}/link-proj" "$HOME/args"
+rm "$HOME/args"
+ONLY_WORKTREE="${tmp:A}/real-proj" run_preview --org 钉钉 "$tmp/link-proj" </dev/null
+grep -Fqx "${tmp:A}/real-proj" "$HOME/args"
 rm "$HOME/args"
 print '启动器离线验证通过'

@@ -74,15 +74,22 @@ if [[ -z $work ]]; then
   work=$(/usr/bin/osascript -e 'POSIX path of (choose folder with prompt "选一个已在本机 Orca 中打开、允许小钉执行任务的项目目录")') || exit 0
 fi
 [[ -d $work ]] || fail '找不到该目录。'
-work=${work:A}
+work_abs=${work:a}
+work_real=${work:A}
+work=$work_abs
 # Only the empty dedicated folder or this package's pristine sample can
 # be added automatically. Never register arbitrary projects during preview.
 read_orca_agents() {
-  orca agent installed --environment local --worktree "path:$work" --json
+  orca agent installed --environment local --worktree "path:$1" --json
 }
-if ! response=$(read_orca_agents); then
+if response=$(read_orca_agents "$work_abs"); then
+  work=$work_abs
+elif [[ $work_real != $work_abs ]] && response=$(read_orca_agents "$work_real"); then
+  work=$work_real
+else
+  work=$work_real
   (( default_bridge && !preview )) && jq -e '.ok==false and .error.code=="selector_not_found"' <<<"$response" >/dev/null ||
-    fail "请确认 Orca 已运行并打开 $work。"
+    fail "请确认 Orca 已运行并打开 $work_abs。"
   contents=("$work"/*(DN))
   if (( ${#contents} )); then
     [[ ${#contents} == 1 && $contents[1] == "$work/test.txt" && -f "$work/test.txt" && ! -L "$work/test.txt" ]] &&
@@ -90,7 +97,7 @@ if ! response=$(read_orca_agents); then
   fi
   orca repo add --environment local --path "$work" --kind folder --json | jq -e '.ok==true' >/dev/null ||
     fail '未能确认 Orca 已打开小钉工作目录，请在 Orca 里核对。'
-  response=$(read_orca_agents) || fail '未能读取工作目录中的工具，请检查 Orca。'
+  response=$(read_orca_agents "$work") || fail '未能读取工作目录中的工具，请检查 Orca。'
 fi
 agents=$(jq -ce 'select(.ok==true)|.result.agents|select(type=="array")' <<<"$response") || fail "请在 Orca 打开 $work 后重试。"
 agent=${agent:-${DWS_ORCA_AGENT:-}}
