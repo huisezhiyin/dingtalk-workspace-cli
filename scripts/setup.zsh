@@ -5,10 +5,10 @@ umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
 export DWS_NO_UPDATE_CHECK=1
 base="$HOME/Library/Application Support/DingTalkQ/Orca"
-bundle=DWS-Orca-Mac-arm64-8df143a
-release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261213-8df143a
-zip_sha=2044349ff61d0db7a64fca24531aae0d7d6bf3906ea698e6c12617a9938d08ab
-bin_sha=deca51be43ca622db88783eee476b8847d0c0b52d5f2392ff573daa54aa349d4
+bundle=DWS-Orca-Mac-arm64-1762bf4
+release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261214-1762bf4
+zip_sha=4d334c244e593d9a3c28aa2c2e37fcc3f6b500866c07386d4e5aa63038065062
+bin_sha=3df7fcebdced0464967a74fcc8da233e18bcbae8d2d69481f1f30e1b6d5f6398
 dir="$base/$bundle"
 cli="$dir/dws-runner"
 fail() { print -ru2 -- "$*"; exit 1; }
@@ -95,7 +95,7 @@ fi
 items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
 if [[ $action == status ]]; then
   [[ $channel != auto ]] || channel=''
-  jq --arg n "$node" --arg c "$channel" '[.[]|select(($c=="" or .channel==$c) and ($n=="" or .name==$n))|{name,channel,state,online,activeTasks,workspaceName}]' <<<"$items"
+  jq --arg n "$node" --arg c "$channel" '[.[]|select(.state!="disabled" and .state!="revoked" and ($c=="" or .channel==$c) and ($n=="" or .name==$n))|{name,channel,state,online,activeTasks,workspaceName}]' <<<"$items"
   exit 0
 fi
 # Auto is opt-in. A configured channel must never fall through to a different
@@ -119,6 +119,7 @@ if [[ -z $work ]]; then
   if [[ ! -d $work && -d "$dir/Orca-Demo" ]]; then work="$dir/Orca-Demo"; fi
 fi
 [[ -d $work ]] || fail '工作目录不存在，请用 --workdir 指定。'
+work_abs=${work:a}
 work=${work:A}
 [[ -z ${DWS_AGENT_CMD:-} ]] || fail '指定渠道不能与自定义命令混用，请核对 DWS_AGENT_CMD。'
 extra=()
@@ -128,7 +129,13 @@ case "$channel" in
       fail 'Orca Chat 不支持 Bot、Terminal 或 DWS 权限覆盖。'
     command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
     agent=${agent:-${DWS_ORCA_AGENT:-}}
-    orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null || fail '请确认 Orca 已启动并打开所选目录。'
+    if orca worktree show --environment local --worktree "path:$work_abs" --json | jq -e '.ok==true' >/dev/null; then
+      work=$work_abs
+    elif [[ $work != $work_abs ]] && orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null; then
+      :
+    else
+      fail '请确认 Orca 已启动并打开所选目录。'
+    fi
     agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
     if [[ -z $agent ]]; then
       agent=$(jq -er 'if length==1 then . else [.[]|select(.default==true)] end|select(length==1)|.[0].id' <<<"$agents") || fail '请在 Orca 里选择要使用的工具。'
