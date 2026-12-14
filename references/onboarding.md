@@ -28,7 +28,7 @@
 
 1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 `.profile`（`corpId:userId`）设为 profile。脚本的 `--profile` 不接受企业名。钉钉只有一个有效账号时，可用 `--org 钉钉` 替代脚本的 `--profile "$profile"`，两者二选一。多个候选或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
 2. 用 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查所有渠道。对照这台机器的连接窗口或登录项，核实身份、节点、渠道、目录及任务。若唯一匹配且已就绪，复用并按 references/usage.md 回复。同名归属不清、有任务或设置冲突时停下核对。显式 bindingId 按 references/nodes.md 处理。
-3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 `installedChannels`，按[选择本机工具](channels.md)核实可用项。用户已指定就按指定项检查。未指定且只有一个可用选项就直接用，有多个则列出实际候选让用户选。确认后设置具体的 `channel`，直连 Codex 用 `codex`，Claude Code 用 `claudecode`，Qoder 用 `qoder`。直连跳过 Orca 检查，不传 `--agent`。
+3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 `installedChannels`，按[选择本机工具](channels.md)核实可用项。用户已指定就按指定项检查，要求自动接入就按指南选取。设置具体的 `channel`，直连 Codex 用 `codex`，Claude Code 用 `claudecode`，Qoder 用 `qoder`。直连跳过 Orca 检查，不传 `--agent`。
 4. 用户指定目录就用其绝对路径。已有连接沿用原目录，保留原来的 Orca-Demo、节点名及会话。首次使用时，在用户授权的安装目录里新建空工作区，保持名称稳定。不要自动移动旧项目或覆盖文件。示例目录也有本机权限。
 
 ```zsh
@@ -64,3 +64,7 @@ if [[ $channel == orca && -n ${orca_id:-} ]]; then opts+=(--agent "$orca_id"); f
 
 - 用户要求连接时，在能保留的独立终端执行 `/bin/zsh -f "$helper" start "${opts[@]}"`。这会注册并前台接单。无法保持进程时给用户可直接执行的命令。明确要求登录自启时改看 references/autostart.md。
 - 在另一个终端执行 `/bin/zsh -f "$helper" status --profile "$profile" --name "$node"`，每 3 秒查一次，最多 60 秒。只在唯一同名节点的渠道和工作目录符合预期、online=true 且 state=ready 时按 references/usage.md 回复。超时或中途退出按 references/troubleshooting.md 定位，不循环注册。
+
+## 连接后的自动验收
+
+新节点和复用节点都适用。用户已授权通过 DWS 单聊发两条测试消息时，节点就绪后继续[自动自测](selftest.md)。保留前台连接，在另一终端执行。复用节点时从已知启动参数核对工作目录绝对路径和 Agent，不靠目录名猜路径。只读检查或仅要求安装时不派单。
