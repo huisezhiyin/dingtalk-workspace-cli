@@ -106,9 +106,10 @@ if [[ $channel == auto ]]; then
   channel=${DWS_AGENT_CHANNEL:-}
   if [[ -z $channel || $channel == auto ]]; then
     channel=$(jq -r '.detectedChannel // ""' <<<"$detected")
+    [[ $channel != opencode ]] || channel=''
   fi
   if [[ -z $channel ]]; then
-    choices=$(jq -c '[.items[] | select(.installed==true) | .channel | select(test("^(codex|claudecode|codebuddy|opencode|pi|qoder|qoderwork|workbuddy|orca)$"))] | unique' <<<"$detected")
+    choices=$(jq -c '[.items[] | select(.installed==true) | .channel | select(test("^(codex|claudecode|codebuddy|pi|qoder|qoderwork|workbuddy|orca)$"))] | unique' <<<"$detected")
     channel=$(jq -er 'select(length==1)|.[0]' <<<"$choices") || fail "无法唯一确定本机工具。可用渠道 $(jq -r 'join("、")' <<<"$choices")。请选择要用的工具。"
   fi
 fi
@@ -154,7 +155,10 @@ case "$channel" in
     display="Orca / $agent"
     [[ $agent != opencode2 ]] || display='Orca / OpenCode 2 (opencode2)'
     ;;
-  claudecode|codebuddy|codex|opencode|pi|qoder|qoderwork|workbuddy)
+  opencode)
+    fail '请通过 Orca 使用 OpenCode（--channel orca --agent opencode2），不提供直连 OpenCode 通道。'
+    ;;
+  claudecode|codebuddy|codex|pi|qoder|qoderwork|workbuddy)
     if [[ -z $detected ]]; then
       detected=$("${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data') || fail '无法检测本机工具。'
     fi

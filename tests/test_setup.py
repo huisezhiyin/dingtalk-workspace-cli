@@ -82,12 +82,19 @@ esac''')
         args = ["check", "--org", "钉钉", "--channel"]
         self.assertIn("DingTalkQ-codex", self.invoke(*args, "auto"))
         data = json.loads(self.env["DETECT"])
+        # Direct opencode is not auto-selected; OpenCode runs through Orca.
         data["data"]["items"].append(dict(channel="opencode", installed=True, path="/bin/sh"))
-        self.env["DETECT"] = json.dumps(data)
-        self.assertIn("codex、opencode", self.invoke(*args, "auto", ok=False))
         data["data"]["detectedChannel"] = "opencode"
         self.env["DETECT"] = json.dumps(data)
-        self.assertIn("DingTalkQ-opencode", self.invoke(*args, "auto"))
+        self.assertIn("DingTalkQ-codex", self.invoke(*args, "auto"))
+        self.assertIn("请通过 Orca 使用 OpenCode", self.invoke(*args, "opencode", ok=False))
+        data["data"]["items"].append(dict(channel="claudecode", installed=True, path="/bin/sh"))
+        data["data"]["detectedChannel"] = ""
+        self.env["DETECT"] = json.dumps(data)
+        self.assertIn("claudecode、codex", self.invoke(*args, "auto", ok=False))
+        data["data"]["detectedChannel"] = "claudecode"
+        self.env["DETECT"] = json.dumps(data)
+        self.assertIn("DingTalkQ-claudecode", self.invoke(*args, "auto"))
         self.env["DWS_AGENT_CHANNEL"] = "pi"
         self.assertIn("未改派", self.invoke(*args, "auto", ok=False))
         self.assertIn("DingTalkQ-codex", self.invoke(*args, "codex"))
@@ -123,7 +130,7 @@ esac''')
     def test_direct_channels_do_not_use_orca(self):
         self.executable("orca", 'touch "$HOME/orca-called"; exit 1')
         self.env["DWS_ORCA_AGENT"] = "opencode2"
-        for channel in ["codex", "opencode", "claudecode", "qoder", "qoderwork",
+        for channel in ["codex", "claudecode", "qoder", "qoderwork",
                         "pi", "codebuddy", "workbuddy"]:
             with self.subTest(channel=channel):
                 self.env["DETECT"] = json.dumps(dict(ok=True, data=dict(
@@ -145,13 +152,36 @@ esac''')
         self.invoke("start", "--org", "other", "--channel", "codex", ok=False)
 
     def test_mixed_channel_status_and_collision(self):
-        rows = [dict(name=n, channel=c, online=True) for n, c in [("办公", "codex"), ("家", "orca")]]
+        rows = [
+            dict(name="办公", channel="codex", online=True, state="ready"),
+            dict(name="家", channel="orca", online=True, state="ready"),
+            dict(name="已停用", channel="orca", online=False, state="disabled"),
+            dict(name="已吊销", channel="codex", online=False, state="revoked"),
+        ]
         self.env["RESULT"] = json.dumps(dict(ok=True, data=dict(items=rows)))
         result = self.invoke("status", "--profile", "a:u")
         self.assertIn("codex", result)
         self.assertIn("orca", result)
+        self.assertNotIn("已停用", result)
+        self.assertNotIn("已吊销", result)
         self.assertNotIn("orca", self.invoke("status", "--profile", "a:u", "--channel", "codex"))
         self.assertIn("同名", self.invoke("start", "--name", "家", "--profile", "a:u", "--channel", "codex", ok=False))
+
+    def test_orca_symlink_workdir_preserves_registered_path(self):
+        link = self.home / "symlink-proj"
+        link.symlink_to(self.work)
+        self.executable("orca", f'''
+case "$1 $2" in
+  "worktree show")
+    for a in "$@"; do
+      if [ "$a" = "path:{link}" ]; then echo '{{"ok":true}}'; exit 0; fi
+    done
+    echo '{{"ok":false,"error":{{"code":"selector_not_found"}}}}'; exit 1 ;;
+  "agent installed")
+    echo '{{"ok":true,"result":{{"agents":[{{"id":"opencode2","default":true}}]}}}}' ;;
+esac''')
+        out = self.invoke("check", "--org", "钉钉", "--channel", "orca", "--workdir", str(link), default_dir=True)
+        self.assertIn(f"工作目录  {link}", out)
 
     def test_offline_reconnect_requires_consistent_channel(self):
         row = dict(name="办公", channel="codex", online=False, state="ready")
