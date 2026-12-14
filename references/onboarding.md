@@ -1,14 +1,14 @@
 # 首次接入或重连
 
-先说明任务以本机 Agent 的权限运行。试用包需要 Apple 芯片、macOS 15+ 和 jq。已在线先核对连接，能复用就直接给用法。仅检查时用现有可信的 DWS 和下方只读命令，不下载、不注册、不添加目录。
+先说明任务以本机 Agent 的权限运行。在用户要接入的 Mac 上确认 Apple 芯片、macOS 15+ 和 jq。若当前仅能在云端或容器中执行命令，停止安装，按 [Skill 首页](../SKILL.md) 提示用户转到 Mac 上的 AI 助手。已在线先核对连接，能复用就直接给用法。仅检查时用现有可信的 DWS 和下方只读命令，不下载、不注册、不添加目录。
 
 ## 已有本地完整 Skill
 
-本地 Skill 自带的 scripts/setup.zsh 与下方 SHA-256 一致时可直接使用。否则按下方步骤获取固定版本。执行 prepare 并记录目录。已有连接先核实版本和能否复用。新接入推荐 Orca Chat，单一有效身份和唯一默认 Agent 都不再询问。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。
+本地 Skill 自带的 scripts/setup.zsh 与下方 SHA-256 一致时可直接使用。否则按下方步骤获取固定版本。执行 prepare 并记录目录。已有连接先核实版本和能否复用。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。
 
 ## 准备
 
-首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261214-1762bf4)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
+各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261214-1762bf4)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
 
 ```sh
 (
@@ -28,7 +28,7 @@
 
 1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 `.profile`（`corpId:userId`）设为 profile。脚本的 `--profile` 不接受企业名。钉钉只有一个有效账号时，可用 `--org 钉钉` 替代脚本的 `--profile "$profile"`，两者二选一。多个候选或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
 2. 用 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查所有渠道。对照这台机器的连接窗口或登录项，核实身份、节点、渠道、目录及任务。若唯一匹配且已就绪，复用并按 references/usage.md 回复。同名归属不清、有任务或设置冲突时停下核对。显式 bindingId 按 references/nodes.md 处理。
-3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。主力推荐使用 Orca（支持 OpenCode 2 / Codex）；直连可选 codex、claudecode、qoder 等（OpenCode 请通过 Orca 接入）。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。
+3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 `installedChannels`，按[选择本机工具](channels.md)核实可用项。用户已指定就按指定项检查。未指定且只有一个可用选项就直接用，有多个则列出实际候选让用户选。确认后设置具体的 `channel`，直连 Codex 用 `codex`，Claude Code 用 `claudecode`，Qoder 用 `qoder`。直连跳过 Orca 检查，不传 `--agent`。
 4. 用户指定目录就用其绝对路径。已有连接沿用原目录，保留原来的 Orca-Demo、节点名及会话。首次使用时，在用户授权的安装目录里新建空工作区，保持名称稳定。不要自动移动旧项目或覆盖文件。示例目录也有本机权限。
 
 ```zsh
@@ -37,9 +37,9 @@ if [[ $channel == orca ]]; then work="$HOME/Library/Application Support/DingTalk
 mkdir -p "$work"
 ```
 
-确定 work 后，只有 Orca 渠道再按 references/orca.md 核对工作区和内部 Agent。
+确定 work 后，只有 Orca 渠道再按 [Orca 指南](orca.md) 核对工作区和内部 Agent。
 
-出现“当前账号无可见指令”时，先核对单聊企业和账号，再联系内测负责人确认 DWS 的 `dev runner` 灰度。开通后从查询节点继续。
+用脚本的 `check` 做预检。`connect --dry-run` 只读灰度缓存，单独返回 `gray_not_enabled` 时先用同一身份查询 `dev runner list` 和 `detect`。这两项查询也提示“当前账号无可见指令”时，核对单聊企业和账号，再联系内测负责人确认 DWS 的 `dev runner` 灰度。开通后从查询节点继续。
 
 ## 升级旧连接
 
@@ -51,7 +51,7 @@ mkdir -p "$work"
 
 ## 先检查再启动
 
-在 zsh 中将变量设为上述实际值。node 取用户指定名或重连原名，新建可留空。orca_id 只用于已选定的 Orca 内部 Agent。每一步成功再继续。
+在 zsh 中将变量设为上述实际值。node 取用户指定名或重连原名，新建可留空。orca_id 只用于已选定的 Orca 内部 Agent。每一步成功再继续。比如用户要把 Codex 直连接入钉钉，节点叫办公Mac，唯一钉钉身份下的预检命令是 `/bin/zsh -f "$helper" check --org 钉钉 --channel codex --name 办公Mac --workdir "$work"`。通用流程如下。
 
 ```zsh
 opts=(--profile "$profile" --channel "$channel" --workdir "$work")

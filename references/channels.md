@@ -1,15 +1,20 @@
 # 选择本机工具
 
-先尊重用户点名的节点或执行方式。新接入优先推荐 Orca Chat，按 references/orca.md 核对目录内可用的 Agent。多个候选时只列可用项，结合企业和账号一次问清。detectedChannel 是线索，installedChannels 只说明检测到了依赖。
+先复用符合要求的已有节点。新建连接时按下面的顺序选工具。
+
+1. 用户点名工具或连接方式时先核对该选项。说“用 Codex”时检查本机 Codex CLI；说“用 Orca 里的 Codex”时检查 Orca Chat。指定项不可用时说明原因，换方式前先问用户。
+2. 未指定时，用 `detect` 返回的 `installedChannels` 和下表取交集。`detectedChannel` 只提示当前宿主。检测到命令后还要核对可执行性和登录状态。Orca 先列成一个选项，选中它后再核对工作区内的 Agent。
+3. 只有一个可用选项就用它。多个时只问一次，例如“检测到 Codex、Claude Code 和 Orca Chat，想用哪个接入小钉？”只列实际候选。没有候选时说明需要先在本机装好并登录一个受支持的工具。
+4. 选定后将下表中的具体 `--channel` 传给脚本，检查和启动保持一致。不要用 `--channel auto` 替用户在多个选项中做决定。
 
 | 用户的选择 | 脚本参数 | 首次默认名 |
 | --- | --- | --- |
-| 通过 Orca 使用 OpenCode 2（推荐） | `--channel orca --agent opencode2` | Orca-OpenCode2 |
-| 通过 Orca 使用 Codex（推荐） | `--channel orca --agent codex` | Orca-Codex |
-| 明确要求直连 Codex | `--channel codex` | DingTalkQ-codex |
+| Codex | `--channel codex` | DingTalkQ-codex |
 | Claude Code | `--channel claudecode` | DingTalkQ-claudecode |
 | Qoder、QoderWork | `--channel qoder` 或 `--channel qoderwork` | DingTalkQ-渠道ID |
 | CodeBuddy、WorkBuddy、Pi | `--channel codebuddy`、`--channel workbuddy` 或 `--channel pi` | DingTalkQ-渠道ID |
+| 通过 Orca 使用 Codex | `--channel orca --agent codex` | Orca-Codex |
+| 通过 Orca 使用 OpenCode 2 | `--channel orca --agent opencode2` | Orca-OpenCode2 |
 
 OpenCode 统一通过 Orca 接入（`--channel orca --agent opencode2`），不提供直连 OpenCode 通道。只有 Orca 需要额外检查 Chat 和目录。直连不传 --agent，沿用本机模型和审批配置。已有 DWS_AGENT_MODEL 等覆盖项可能影响选择，不回显配置值，不代改。指定模型先核对相应工具能否使用，无法确认时明确说未验证。
 

@@ -1,14 +1,17 @@
 ---
 name: dingtalkq-runner
-description: 帮用户把小钉（DingTalkQ）接到本机 Agent，或指导使用、命名、切换企业、续聊、停用和排障。主力支持 Orca Chat（含 OpenCode 2 / Codex），也支持 Codex、Claude Code、Qoder 等直连。试用包适用 Apple 芯片 Mac。
+description: 检测本机 Agent，帮用户把小钉（DingTalkQ）接到 Codex、Claude Code、Qoder 等本机工具或 Orca Chat，支持命名、切换企业、续聊、停用和排障。试用包适用 Apple 芯片 Mac（macOS 15+）。
 ---
 
 # 小钉连接本机
 
-先分清用户要接入、查状态，还是只想了解用法。只问用法就直接回答。文件、目录和服务名统一用 DingTalkQ，已有名称保留。接入时在用户自己的 Mac 上执行，先看现有连接。没有本机执行能力时明确说明。
+先分清用户要接入、查状态，还是只想了解用法。只问用法就直接回答。文件、目录和服务名统一用 DingTalkQ，已有名称保留。安装和检测都在用户自己的 Mac 上执行。如果当前只能操作云端容器，请让用户把下方这句话发给 Mac 上能执行本机命令的 AI 助手，不要根据容器的系统判断用户电脑能否安装。
+
+> 请阅读 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md ，检测这台 Mac 上可用的 Agent，帮我接入小钉并确认节点在线。
 
 - 用小钉单聊所在企业和账号。保留已有节点名、目录、本机模型和审批设置。只在目标有歧义时合并问一次。
-- 已有节点优先按原渠道复用。新接入推荐 Orca Chat，OpenCode 2 用 `--channel orca --agent opencode2`，Codex 用 `--channel orca --agent codex`。不直连 OpenCode。用户明确要求其他受支持的直连方式时按渠道指南执行，目标不明确时先问，不可用时不改派。
+- 先查现有连接，匹配用户要求的就绪节点优先复用。新接入先[检测本机工具](references/onboarding.md)。尊重用户点名的工具和连接方式。未指定时，只有一个可用选项就直接用，多个选项只列本机检测到的候选、请用户选一次。无匹配时说明缺什么，不擅自换工具。
+- Codex、Claude Code、Qoder 等可以直接连接，无需安装或启动 Orca。用户说“用 Codex”且本机有 Codex CLI 时用 `--channel codex`。用户说“用 Orca 里的 Codex”时用 `--channel orca --agent codex`。OpenCode 通过 Orca 接入，见[选择本机工具](references/channels.md)。
 - 取名可以说“把这台电脑接到小钉，节点叫办公Mac”。传给 `--name`。新建时省略名字就用脚本默认值，如 `DingTalkQ-codex`。不要为取名打断接入。
 
 ## 按需读一节

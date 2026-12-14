@@ -1,4 +1,4 @@
 interface:
   display_name: "小钉（DingTalkQ）连接本机"
-  short_description: "连接本机 Agent，按企业和账号检查节点，教你发起任务和续聊"
-  default_prompt: "用 $dingtalkq-runner 把小钉接到我的本机 Agent，保留现有配置。连好后告诉我节点名和怎么用。"
+  short_description: "检测并连接本机 Codex、Claude Code、Qoder 等工具或 Orca Chat"
+  default_prompt: "用 $dingtalkq-runner 检测本机可用的 Agent，帮我接入小钉并保留现有配置。有多个可用选项时让我选，连好后告诉我节点名和怎么用。"
