@@ -1,6 +1,6 @@
 ---
 name: dingtalkq-runner
-description: 帮用户把小钉（DingTalkQ）接到本机 Agent，或指导使用、命名、切换企业、续聊、停用和排障。支持 Codex、Claude Code、OpenCode、Qoder 等直连，也可选择 Orca Chat。试用包适用 Apple 芯片 Mac。
+description: 帮用户把小钉（DingTalkQ）接到本机 Agent，或指导使用、命名、切换企业、续聊、停用和排障。主力支持 Orca Chat（含 OpenCode 2 / Codex），也支持 Codex、Claude Code、Qoder 等直连。试用包适用 Apple 芯片 Mac。
 ---
 
 # 小钉连接本机

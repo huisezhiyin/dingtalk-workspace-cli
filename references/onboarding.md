@@ -15,8 +15,8 @@
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/f4b97085be069009b2bc4e5d7887b65abf92b271/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' 2d33a0442457ab38125c98c741fd3f6436891e85a2726884415af759d81ea90a "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/cdf2778c50b8457047bc9a4f39527d3898359f8c/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' d2308b002734b24b5cd14733c7fd72e8260e7947e6e607cd6ba5f3a8754dd8eb "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
@@ -28,7 +28,7 @@
 
 1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 .profile 设为 profile。多个候选、无权限或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
 2. 用 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查所有渠道。对照这台机器的连接窗口或登录项，核实身份、节点、渠道、目录及任务。若唯一匹配且已就绪，复用并按 references/usage.md 回复。同名归属不清、有任务或设置冲突时停下核对。显式 bindingId 按 references/nodes.md 处理。
-3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。选定渠道后将其 ID 设为 channel，如 codex、claudecode 或 opencode。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。
+3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。主力推荐使用 Orca（支持 OpenCode 2 / Codex）；直连可选 codex、claudecode、qoder 等（OpenCode 请通过 Orca 接入）。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。
 4. 用户指定目录就用其绝对路径。已有连接沿用原目录，保留原来的 Orca-Demo、节点名及会话。首次使用时，在用户授权的安装目录里新建空工作区，保持名称稳定。不要自动移动旧项目或覆盖文件。示例目录也有本机权限。
 
 ```zsh
