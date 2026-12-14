@@ -4,7 +4,7 @@
 
 ## 已有本地完整 Skill
 
-已校验的本地 Skill 自带 scripts/setup.zsh 时优先用它，先执行 prepare 并记录目录。已有连接先按下文核实复用。新接入只传已知条件，单一有效身份和唯一默认 Agent 都不再询问。用户只说“把这台电脑接到小钉”且尚无目标时，用 `check --channel auto`。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。仅拿到网页链接时用下方固定版本。
+本地 Skill 自带的 scripts/setup.zsh 与下方 SHA-256 一致时可直接使用。否则按下方步骤获取固定版本。执行 prepare 并记录目录。已有连接先核实版本和能否复用。新接入推荐 Orca Chat，单一有效身份和唯一默认 Agent 都不再询问。用户说“把 Orca 接到钉钉的小钉，叫 orca1”时用 `check --org 钉钉 --channel orca --name orca1`。检查和启动沿用同一身份、渠道、目录与 Agent。预检失败看具体原因，不猜另一个企业。
 
 ## 准备
 
@@ -15,8 +15,8 @@
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/cdf2778c50b8457047bc9a4f39527d3898359f8c/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' d2308b002734b24b5cd14733c7fd72e8260e7947e6e607cd6ba5f3a8754dd8eb "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/57f55f56ec9c6ca2e11bb9926ef6a4fad2911cf1/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' b3331127aca5a93646a2ed21590240f07898f41123b01f5be0fedadeac7b55be "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
@@ -26,7 +26,7 @@
 
 ## 选身份、节点和渠道
 
-1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 .profile 设为 profile。多个候选、无权限或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
+1. 用 `"$dir/dws-runner" profile list -f json` 核对 active 身份。将小钉单聊对应条目的真实 `.profile`（`corpId:userId`）设为 profile。脚本的 `--profile` 不接受企业名。钉钉只有一个有效账号时，可用 `--org 钉钉` 替代脚本的 `--profile "$profile"`，两者二选一。多个候选或切换时看 references/organizations.md。仅显示企业、姓名和必要尾号。
 2. 用 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查所有渠道。对照这台机器的连接窗口或登录项，核实身份、节点、渠道、目录及任务。若唯一匹配且已就绪，复用并按 references/usage.md 回复。同名归属不清、有任务或设置冲突时停下核对。显式 bindingId 按 references/nodes.md 处理。
 3. 用 `/bin/zsh -f "$helper" detect --profile "$profile"` 查看 installedChannels。主力推荐使用 Orca（支持 OpenCode 2 / Codex）；直连可选 codex、claudecode、qoder 等（OpenCode 请通过 Orca 接入）。明确指定的工具缺失就提示用户。多个工具难以区分时看 references/channels.md。
 4. 用户指定目录就用其绝对路径。已有连接沿用原目录，保留原来的 Orca-Demo、节点名及会话。首次使用时，在用户授权的安装目录里新建空工作区，保持名称稳定。不要自动移动旧项目或覆盖文件。示例目录也有本机权限。
@@ -38,6 +38,16 @@ mkdir -p "$work"
 ```
 
 确定 work 后，只有 Orca 渠道再按 references/orca.md 核对工作区和内部 Agent。
+
+出现“当前账号无可见指令”时，先核对单聊企业和账号，再联系内测负责人确认 DWS 的 `dev runner` 灰度。开通后从查询节点继续。
+
+## 升级旧连接
+
+下载新包不会更新正在运行的 `dws-daemon`。若仍在跑旧版，尤其是收到“[Orca] 消息已受理，但未能确认本轮结果”时，先查看原 Chat 的执行结果和待审批项，不重复派单。
+
+1. 核对对应进程或登录项的可执行文件路径、企业、节点名、工作目录和内部 Agent。当前试用包是 `DWS-Orca-Mac-arm64-1762bf4`。保留旧目录和会话。
+2. 确认该节点没有活动任务且获准停机后，按原启动方式只停这个连接。前台和登录项见 [停止说明](autostart.md)，旧守护进程用原管理工具停。无法确定归属时先不要停，也不要批量杀进程。
+3. 回读确认旧连接已离线或停用。用上方校验过的脚本和原参数执行下方检查、启动和状态核对。若原来使用登录项，先核对其路径，避免下次登录又拉起旧包。
 
 ## 先检查再启动
 
