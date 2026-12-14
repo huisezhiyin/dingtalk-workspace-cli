@@ -85,7 +85,9 @@ esac''')
         # Direct opencode is not auto-selected; OpenCode runs through Orca.
         data["data"]["items"].append(dict(channel="opencode", installed=True, path="/bin/sh"))
         data["data"]["detectedChannel"] = "opencode"
+        data["data"]["installedChannels"].append("opencode")
         self.env["DETECT"] = json.dumps(data)
+        self.assertNotIn("opencode", self.invoke("detect", "--org", "钉钉"))
         self.assertIn("DingTalkQ-codex", self.invoke(*args, "auto"))
         self.assertIn("请通过 Orca 使用 OpenCode", self.invoke(*args, "opencode", ok=False))
         data["data"]["items"].append(dict(channel="claudecode", installed=True, path="/bin/sh"))
@@ -250,6 +252,20 @@ esac''')
     def test_permission_failure(self):
         self.env.update(RESULT="ENTERPRISE_NOT_AUTHORIZED", LIST_RC="1")
         self.assertIn("未授权", self.invoke("start", "--org", "other", ok=False))
+
+    def test_profile_alias_hint(self):
+        out = self.invoke("check", "--profile", "钉钉", ok=False)
+        self.assertIn("corpId:userId", out)
+        self.assertIn("--org 钉钉", out)
+
+    def test_visibility_hint_without_raw_output(self):
+        for rc, msg in [("1", "GRAY_NOT_ENABLED"), ("0", "当前账号无可见指令")]:
+            self.env.update(RESULT=msg + " private-detail", LIST_RC=rc)
+            out = self.invoke("start", "--org", "钉钉", "--channel", "orca", ok=False)
+            self.assertIn("DWS dev runner 灰度", out)
+            self.assertNotIn("private-detail", out)
+        self.env["DETECT"] = '{"ok":false,"code":"gray_not_enabled"}'
+        self.assertIn("DWS dev runner 灰度", self.invoke("detect", "--org", "钉钉", ok=False))
 
     def test_corrupt_existing_binary(self):
         self.cli.write_text("changed")

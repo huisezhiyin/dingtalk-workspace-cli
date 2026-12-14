@@ -68,6 +68,9 @@ fi
 profiles=$("$cli" profile list -f json | jq -ce '[.profiles[] | select(.status=="active" and (.profile|length)>0)]') || fail '无法查询身份，请检查 DWS 登录。'
 matches=$(jq -c --arg org "$org" --arg s "$selector" '[.[]|select(($org=="" or .corpName==$org) and ($s=="" or .profile==$s))]' <<<"$profiles")
 if [[ $(jq length <<<"$matches") != 1 ]]; then
+  if [[ -n $selector && $(jq length <<<"$matches") == 0 ]]; then
+    fail '未匹配到有效账号。--profile 请传 dws-runner profile list -f json 中 active 条目的 .profile（corpId:userId）。按企业名选择请改用 --org，例如 --org 钉钉。'
+  fi
   [[ $(jq length <<<"$matches") != 0 ]] || fail '未找到匹配的有效账号。请登录小钉所在企业，未切换企业。'
   jq -r '.[]|"\(.corpName // "") / \(.userName // "") · 企业尾号 \((.corpId // "")[-4:]) · 账号尾号 \((.userId // "")[-4:])"' <<<"$matches" >&2
   fail '有多个有效账号。请选择小钉所在的企业和账号。'
@@ -75,8 +78,24 @@ fi
 selector=$(jq -er '.[0].profile' <<<"$matches")
 jq -r '.[0]|"当前企业 \(.corpName // "") · 账号尾号 \((.userId // "")[-4:])"' <<<"$matches"
 runner=("$cli" --profile "$selector" dev runner)
+runner_query() {
+  local response rc=0
+  response=$("${runner[@]}" "$@" -f json 2>&1) || rc=$?
+  if (( rc != 0 )) || ! jq -e '.ok==true' >/dev/null 2>&1 <<<"$response"; then
+    case "$response" in
+      *ENTERPRISE_NOT_AUTHORIZED*) fail '该企业未授权 DWS 应用。未切换企业。' ;;
+      *gray_not_enabled*|*GRAY_NOT_ENABLED*|*当前账号无可见指令*)
+        fail '当前账号无可见指令。请核对单聊企业和账号，并联系内测负责人确认 DWS dev runner 灰度。未连接。' ;;
+      *) fail 'DWS 查询失败，请核对登录、网络和权限，未连接。' ;;
+    esac
+  fi
+  print -r -- "$response"
+}
 if [[ $action == detect ]]; then
-  "${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data|{detectedChannel,installedChannels}'
+  runner_query detect | jq -ce 'select(.ok==true)|.data|{
+    detectedChannel: (if .detectedChannel=="opencode" then "" else .detectedChannel end),
+    installedChannels: ((.installedChannels // []) - ["opencode"])
+  }'
   exit 0
 fi
 # Older callers selected Orca explicitly through --agent.
@@ -85,13 +104,7 @@ if [[ -n $agent ]]; then
   channel=${channel:-orca}
   [[ $channel == orca ]] || fail '--agent 仅用于 Orca 内部的 Agent。'
 fi
-if ! result=$("${runner[@]}" list --include-offline -f json 2>&1); then
-  case "$result" in
-    *ENTERPRISE_NOT_AUTHORIZED*) fail '该企业未授权 DWS 应用。未切换企业。' ;;
-    *gray_not_enabled*|*GRAY_NOT_ENABLED*) fail '该账号尚未开通本机能力。' ;;
-    *) fail '节点查询失败，请核对登录、网络和权限，未连接。' ;;
-  esac
-fi
+result=$(runner_query list --include-offline)
 items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
 if [[ $action == status ]]; then
   [[ $channel != auto ]] || channel=''
@@ -102,7 +115,7 @@ fi
 # installed executable. The detected host is a signal, not an install-order rank.
 detected=''
 if [[ $channel == auto ]]; then
-  detected=$("${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data|select(.items|type=="array")') || fail '无法识别本机工具，未连接。'
+  detected=$(runner_query detect | jq -ce 'select(.ok==true)|.data|select(.items|type=="array")') || fail '无法识别本机工具，未连接。'
   channel=${DWS_AGENT_CHANNEL:-}
   if [[ -z $channel || $channel == auto ]]; then
     channel=$(jq -r '.detectedChannel // ""' <<<"$detected")
@@ -160,7 +173,7 @@ case "$channel" in
     ;;
   claudecode|codebuddy|codex|pi|qoder|qoderwork|workbuddy)
     if [[ -z $detected ]]; then
-      detected=$("${runner[@]}" detect -f json | jq -ce 'select(.ok==true)|.data') || fail '无法检测本机工具。'
+      detected=$(runner_query detect | jq -ce 'select(.ok==true)|.data') || fail '无法检测本机工具。'
     fi
     executable=$(jq -er --arg c "$channel" \
       '.items[]|select(.channel==$c and .installed==true)|.path|select(type=="string" and length>0)' <<<"$detected") ||
