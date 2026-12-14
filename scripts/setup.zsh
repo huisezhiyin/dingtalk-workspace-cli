@@ -5,6 +5,11 @@ umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
 export DWS_NO_UPDATE_CHECK=1
 base="$HOME/Library/Application Support/DingTalkQ/Orca"
+# Pinned Orca Chat preview bundle (1762bf4). Native Orca Bots currently requires
+# a dev build from branch wuyue/orca-bots-20261214 (plus Runtime, MCP 11231
+# register/heartbeat/claim/start contract updates, and orcaBots gray). Update
+# bundle, release, zip_sha, bin_sha, and references/onboarding.md together at
+# release packaging.
 bundle=DWS-Orca-Mac-arm64-1762bf4
 release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261214-1762bf4
 zip_sha=4d334c244e593d9a3c28aa2c2e37fcc3f6b500866c07386d4e5aa63038065062
@@ -140,7 +145,7 @@ extra=()
 case "$channel" in
   orca)
     [[ -z ${DWS_ORCA_BOT:-}${DWS_ORCA_TERMINAL:-}${DWS_AGENT_PERMISSION_MODE:-}${DWS_AGENT_APPROVAL_MODE:-} ]] ||
-      fail 'Orca Chat 不支持 Bot、Terminal 或 DWS 权限覆盖。'
+      fail 'Orca 节点会自动发现并动态调度本机 Orca Bots，且权限由 Orca 管理，请取消 DWS_ORCA_BOT、DWS_ORCA_TERMINAL 和 DWS 权限覆盖。'
     command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
     agent=${agent:-${DWS_ORCA_AGENT:-}}
     if orca worktree show --environment local --worktree "path:$work_abs" --json | jq -e '.ok==true' >/dev/null; then

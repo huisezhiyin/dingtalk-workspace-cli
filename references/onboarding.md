@@ -10,6 +10,8 @@
 
 各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261214-1762bf4)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
 
+> 版本说明：当前固定试用包 `1762bf4` 仅含直连渠道与 **Orca Chat** 预览能力，**不含**原生 Orca Bots。原生 Orca Bots 现阶段依赖开发分支 `wuyue/orca-bots-20261214` 编译的 `dws-runner` 及服务端 Runtime、MCP 网关（`register`/`heartbeat` 与 `claim`/`start` 契约）与 `orcaBots` 灰度；正式发包时统一更新 `scripts/setup.zsh` 内的包名、下载地址、SHA-256 及下方 `setup.zsh` 固定链接与校验值。
+
 ```sh
 (
   set -eu

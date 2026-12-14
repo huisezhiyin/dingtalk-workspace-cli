@@ -267,6 +267,16 @@ esac''')
         self.env["DETECT"] = '{"ok":false,"code":"gray_not_enabled"}'
         self.assertIn("DWS dev runner 灰度", self.invoke("detect", "--org", "钉钉", ok=False))
 
+    def test_orca_rejects_static_bot_and_permission_overrides(self):
+        self.env["DWS_ORCA_BOT"] = "weekly-report"
+        out = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
+        self.assertIn("自动发现", out)
+        self.assertIn("DWS_ORCA_BOT", out)
+        self.env.pop("DWS_ORCA_BOT", None)
+        self.env["DWS_AGENT_PERMISSION_MODE"] = "bypass"
+        out2 = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
+        self.assertIn("权限", out2)
+
     def test_corrupt_existing_binary(self):
         self.cli.write_text("changed")
         self.assertIn("校验失败", self.invoke("prepare", ok=False))

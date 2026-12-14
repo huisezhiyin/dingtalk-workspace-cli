@@ -1,6 +1,6 @@
 ---
 name: dingtalkq-runner
-description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude Code、Qoder 等工具或 Orca Chat。支持通过 DWS 单聊自动验证本机执行、结果回传和续聊，以及切换企业、停用和排障。试用包适用 Apple 芯片 Mac（macOS 15+）。
+description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude Code、Qoder 等工具，或通过 Orca 节点同时使用 Orca Chat 与本机 Orca Bots。支持通过 DWS 单聊自动验证本机执行、结果回传和续聊，以及切换企业、停用和排障。试用包适用 Apple 芯片 Mac（macOS 15+）。
 ---
 
 # 小钉连接本机
@@ -32,7 +32,7 @@ description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude 
 - [节点命名、换电脑、10 个名额和请小钉解绑旧节点](references/nodes.md)
 - [换企业、换账号和跨组织](references/organizations.md)
 - [选择渠道和模型](references/channels.md)
-- [通过 Orca Chat 接入](references/orca.md)
+- [通过 Orca 接入（Chat 与 Bots）](references/orca.md)
 - [继续会话或指定旧会话](references/sessions.md)
 - [登录自启、停止和卸载](references/autostart.md)
 - [连不上或没收到结果](references/troubleshooting.md)

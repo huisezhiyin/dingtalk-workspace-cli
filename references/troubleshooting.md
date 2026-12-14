@@ -16,4 +16,5 @@
 | 启动后不在线 | 核对进程、终端错误、登录项和心跳。不要反复注册。 |
 | 在线但没收到回复 | 核对是否指名正确节点、是否等待本机审批以及任务状态。查本轮结果后再决定是否重试。 |
 | [Orca] 消息已受理，但未能确认本轮结果 | 先在 Orca 原 Chat 核对结果和待审批项，避免重复执行。再按[升级旧连接](onboarding.md#升级旧连接)核查实际运行的进程，尤其是旧版 `dws-daemon`。 |
-| 续聊变成新会话 | 停止重派，核对原绑定和会话标识，见 references/sessions.md。 |
+| 查不到 Orca Bots 或提示未开启 | 确认 `dws-runner` 已升级至支持 Orca Bots 的版本（旧版 `1762bf4` 仅支持 Orca Chat）、服务端已开启 `orcaBots` 灰度，且本机 Orca 已开启 `Settings › Bots › Enable bots`、目标 Bot 在本机且未暂停，无需设置 `DWS_ORCA_BOT`。 |
+| 续聊变成新会话或提示 Bot 会话已关闭 | 停止重派，核对原绑定和会话标识，见 references/sessions.md；原 Bot 会话无法恢复时需明确说“新开会话”。 |
