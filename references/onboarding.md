@@ -8,15 +8,15 @@
 
 ## 准备
 
-首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261213-8df143a)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
+首次接入用[个人 Fork 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261214-1762bf4)。直连无需启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
 
 ```sh
 (
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/e49bf2872ba52b224f3ce04d96902057fde10f5a/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' 16f4fdd69f218217ed25df5ad6c273816918ff2477f2552ca8da2d29ced24244 "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/f4b97085be069009b2bc4e5d7887b65abf92b271/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' 2d33a0442457ab38125c98c741fd3f6436891e85a2726884415af759d81ea90a "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
