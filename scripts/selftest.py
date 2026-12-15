@@ -15,8 +15,8 @@ import time
 import uuid
 
 ROOT = Path.home() / "Library/Application Support/DingTalkQ"
-CLI = ROOT / "Orca/DWS-Orca-Mac-arm64-fd58690/dws-runner"
-DIGEST = "615d1aef67040dcb0970f952718f2d743dfaba64ccf2f2f948b63c3b7bd5ade8"
+CLI = ROOT / "Orca/DWS-Orca-Mac-arm64-95868df/dws-runner"
+DIGEST = "5c8d7f49bd304edfc8d9adad57ecea5c378d9bfb2a871a6d1661d774b87773fd"
 BOT = "千问小钉"
 CHANNELS = ("codex", "claudecode", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi", "orca")
 

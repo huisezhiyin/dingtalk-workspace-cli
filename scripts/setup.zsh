@@ -5,15 +5,22 @@ umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
 export DWS_NO_UPDATE_CHECK=1
 unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION ORCA_AGENT_SESSION_SPAWN_TOKEN ORCA_TERMINAL_HANDLE ORCA_RUN_ID ORCA_DISPATCH_ID ORCA_DISPATCH_CAPABILITY
+if [[ -z ${DWS_CONFIG_DIR:-} && ${TMPDIR:-} == /tmp/oacp-* ]]; then
+  darwin_tmp=$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null || true)
+  if [[ -n $darwin_tmp && -d $darwin_tmp ]]; then
+    export TMPDIR="$darwin_tmp" TMP="$darwin_tmp" TEMP="$darwin_tmp"
+  fi
+fi
 base="$HOME/Library/Application Support/DingTalkQ/Orca"
-# Pinned macOS arm64 preview bundle (fd58690, includes native Orca Bots,
-# default Bot Home routing, unopened workdir fallback, and parent Orca env
-# stripping). Update bundle, release, zip_sha, bin_sha, scripts/selftest.py,
-# and references/onboarding.md together at release packaging.
-bundle=DWS-Orca-Mac-arm64-fd58690
-release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261215-fd58690
-zip_sha=cb47c0e1a0a3920e41b572c00c8a5d779f4c913455be667ae9188c5e1f173867
-bin_sha=615d1aef67040dcb0970f952718f2d743dfaba64ccf2f2f948b63c3b7bd5ade8
+# Pinned macOS arm64 preview bundle (95868df, includes native Orca Bots,
+# default Bot Home routing, unopened workdir fallback, parent Orca env/TMPDIR
+# handling, cross-TMPDIR event bus discovery, stream-first readiness, and
+# MCP endpoint lookup retry). Update bundle, release, zip_sha, bin_sha,
+# scripts/selftest.py, and references/onboarding.md together at release packaging.
+bundle=DWS-Orca-Mac-arm64-95868df
+release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261215-95868df
+zip_sha=8eef949267931045f8154c431c8ecce9c0c0d00d55ef9b7de5b5c27322ed7c39
+bin_sha=5c8d7f49bd304edfc8d9adad57ecea5c378d9bfb2a871a6d1661d774b87773fd
 dir="$base/$bundle"
 cli="$dir/dws-runner"
 fail() { print -ru2 -- "$*"; exit 1; }
@@ -67,6 +74,14 @@ verify "$cli" "$bin_sha"
 if [[ $action == prepare ]]; then
   if [[ ! -d "$dir/Orca-Demo" ]]; then
     mkdir -p "${base:h}/Runner" "${base:h}/Orca-DingTalkQ-Bridge"
+  fi
+  mkdir -p "$base"
+  saved_helper="$base/setup.zsh"
+  if [[ -f $0 && ! -L $0 && ! -L $saved_helper && ${0:A} != ${saved_helper:A} ]]; then
+    tmp_helper=$(mktemp "$base/.setup.zsh.XXXXXXXX")
+    /bin/cp -- "$0" "$tmp_helper"
+    /bin/chmod 0700 "$tmp_helper"
+    /bin/mv -f -- "$tmp_helper" "$saved_helper"
   fi
   print -r -- "$dir"
   exit 0
@@ -194,8 +209,8 @@ case "$channel" in
         if (( acount == 0 )); then
           fail '本机 Orca Bot 当前均已暂停，请先在 Orca 恢复，或改用 --agent 连接普通 Orca Chat。'
         elif (( acount > 1 )); then
-          jq -r '.[]|"\(.name // .id) (\(.id))"' <<<"$active_bots" >&2
-          fail '本机有多个可用的 Orca Bot，请用 --bot 指定默认主 Bot（名称或 ID），或改用 --agent 连接普通 Orca Chat。'
+          jq -r '.[] | "\(.name // .id) (\(.id))" + (if (.agent // "") != "" then " · agent=\(.agent)" else "" end) + (if ((.specialty // "") | length) > 0 then " · 专长: \(.specialty)" else " · 通用" end)' <<<"$active_bots" >&2
+          fail '本机有多个可用的 Orca Bot，请用 --bot 指定默认主 Bot（优先选用通用 Bot，可传名称或 ID），或改用 --agent 连接普通 Orca Chat。'
         fi
         bot_id=$(jq -er '.[0].id' <<<"$active_bots")
         bot_name=$(jq -er '.[0].name // .[0].id' <<<"$active_bots")

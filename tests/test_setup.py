@@ -311,15 +311,16 @@ esac''')
             "--orca-bot", "bot-main-1", "--name", "MacBots", "--agent-workdir", str(self.work), "--yes"])
         self.log.unlink()
 
-        # Multiple local unpaused bots: refuses guessing and lists candidates; explicit --bot resolves by name (case-insensitive).
+        # Multiple local unpaused bots: refuses guessing and lists candidates with agent/specialty; explicit --bot resolves by name (case-insensitive).
         self.env["ORCA_BOTS_JSON"] = json.dumps(dict(ok=True, result=dict(bots=[
-            dict(id="bot-main-1", name="Codex Bot", paused=False, server=None),
-            dict(id="bot-sec-2", name="交班小助手", paused=False, server=None),
-            dict(id="bot-paused-3", name="暂停助手", paused=True, server=None),
+            dict(id="bot-main-1", name="Codex Bot", agent="codex", specialty=None, paused=False, server=None),
+            dict(id="bot-sec-2", name="交班小助手", agent="codex", specialty="只读整理交班记录", paused=False, server=None),
+            dict(id="bot-paused-3", name="暂停助手", agent="codex", specialty=None, paused=True, server=None),
         ])))
         amb = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
-        self.assertIn("Codex Bot (bot-main-1)", amb)
-        self.assertIn("交班小助手 (bot-sec-2)", amb)
+        self.assertIn("Codex Bot (bot-main-1) · agent=codex · 通用", amb)
+        self.assertIn("交班小助手 (bot-sec-2) · agent=codex · 专长: 只读整理交班记录", amb)
+        self.assertIn("优先选用通用 Bot", amb)
         self.assertIn("--bot", amb)
 
         self.invoke("start", "--org", "钉钉", "--bot", "codex bot", "--name", "MyBots")
@@ -346,6 +347,42 @@ esac''')
         # Explicit bots_disabled error prints clear Enable bots guidance.
         self.env["ORCA_BOTS_JSON"] = '{"ok":false,"error":{"code":"bots_disabled"}}'
         self.assertIn("Enable bots", self.invoke("check", "--org", "钉钉", "--bot", "codex bot", ok=False))
+
+    def test_prepare_persists_helper_and_oacp_tmpdir_is_restored(self):
+        self.invoke("prepare", default_dir=True)
+        saved = self.home / "Library/Application Support/DingTalkQ/Orca/setup.zsh"
+        self.assertTrue(saved.is_file() and not saved.is_symlink())
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(saved.read_text(), self.script.read_text())
+
+        # Verify /tmp/oacp-* TMPDIR is restored to DARWIN_USER_TEMP_DIR unless DWS_CONFIG_DIR isolates the session.
+        self.executable("runner", '''
+case "$1" in
+  profile) echo "$PROFILES";;
+  --profile)
+    case "$5" in
+      detect) echo "$DETECT";;
+      list) echo "$RESULT"; exit "$LIST_RC";;
+      connect) printf "TMPDIR=%s\\n" "$TMPDIR" > "$HOME/connect";;
+      *) exit 42;;
+    esac;;
+  *) exit 43;;
+esac''')
+        s = self.script.read_text()
+        s = s.replace(next(l for l in s.splitlines() if l.startswith("bin_sha=")),
+                      "bin_sha=" + hashlib.sha256(self.cli.read_bytes()).hexdigest())
+        self.script.write_text(s)
+        darwin_tmp = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True).strip()
+        self.env["TMPDIR"] = "/tmp/oacp-501/fake/run-1"
+        self.invoke("start", "--profile", "a:u", "--channel", "codex")
+        self.assertEqual(self.log.read_text().strip(), f"TMPDIR={darwin_tmp}")
+        self.log.unlink()
+
+        self.env["DWS_CONFIG_DIR"] = str(self.home / "isolated-cfg")
+        self.invoke("start", "--profile", "a:u", "--channel", "codex")
+        self.assertEqual(self.log.read_text().strip(), "TMPDIR=/tmp/oacp-501/fake/run-1")
+        self.env.pop("DWS_CONFIG_DIR", None)
+        self.env.pop("TMPDIR", None)
 
     def test_corrupt_existing_binary(self):
         self.cli.write_text("changed")
