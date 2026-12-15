@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	dwsevent "github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event"
@@ -76,7 +77,11 @@ func (e BusEntry) IPCEndpoint() string {
 	if e.IdentityHash != "" {
 		hash = e.IdentityHash
 	}
-	return dwsevent.IPCEndpoint(e.WorkDir, e.Edition, e.SourceKind, hash)
+	canonical := dwsevent.IPCEndpoint(e.WorkDir, e.Edition, e.SourceKind, hash)
+	if e.Meta != nil && sameEndpointBasename(e.Meta.IPCEndpoint, canonical) {
+		return strings.TrimSpace(e.Meta.IPCEndpoint)
+	}
+	return canonical
 }
 
 // EnumerateBuses scans <configDir>/events/<editionFilter>/*/ for bus
@@ -290,9 +295,16 @@ func QueryEntry(entry BusEntry) EntryStatus {
 	if entry.State != BusStateRunning {
 		return out
 	}
-	live, err := queryStatus(entry.IPCEndpoint())
-	if err == nil {
+	primary := entry.IPCEndpoint()
+	if live, err := queryStatus(primary); err == nil {
 		out.Live = live
+		return out
+	}
+	for _, fallback := range discoverFallbackEndpoints(entry.WorkDir, primary) {
+		if live, err := queryStatus(fallback); err == nil {
+			out.Live = live
+			return out
+		}
 	}
 	return out
 }

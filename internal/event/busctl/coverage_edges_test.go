@@ -330,4 +330,149 @@ func TestCrossPlatformCoverageStopInjectedEdges(t *testing.T) {
 	}
 }
 
+func TestCrossPlatformCoverageDiscoverStatusStopFallbackEndpoints(t *testing.T) {
+	origDial := discoverDial
+	origReadMeta := discoverReadMeta
+	origGOOS := discoverGOOS
+	origExec := discoverExecOutput
+	origSysTemp := discoverSystemTempDir
+	origQueryStatus := queryStatus
+	origStopRequest := stopRequest
+	t.Cleanup(func() {
+		discoverDial = origDial
+		discoverReadMeta = origReadMeta
+		discoverGOOS = origGOOS
+		discoverExecOutput = origExec
+		discoverSystemTempDir = origSysTemp
+		queryStatus = origQueryStatus
+		stopRequest = origStopRequest
+	})
+
+	// Cover defaultSystemTempDir across non-darwin, exec failure, real exec wrapper, and darwin success.
+	discoverGOOS = "linux"
+	if got := defaultSystemTempDir(); got != "" {
+		t.Fatalf("non-darwin system temp dir = %q, want empty", got)
+	}
+	discoverGOOS = "darwin"
+	_ = defaultSystemTempDir() // exercises default execCommandOutput across platforms
+	discoverExecOutput = func(string, ...string) ([]byte, error) { return nil, errBusctlInjected }
+	if got := defaultSystemTempDir(); got != "" {
+		t.Fatalf("error system temp dir = %q, want empty", got)
+	}
+	sysTmp := t.TempDir()
+	discoverExecOutput = func(string, ...string) ([]byte, error) { return []byte(" " + sysTmp + "\n"), nil }
+	if got := defaultSystemTempDir(); got != sysTmp {
+		t.Fatalf("darwin system temp dir = %q, want %q", got, sysTmp)
+	}
+
+	// Cover fallback discovery ordering, dedup, basename validation, and dial fallback.
+	primaryDir := filepath.Join(t.TempDir(), "dws-event-501")
+	primary := filepath.Join(primaryDir, "dws-evt-abcd.sock")
+	sysFallback := filepath.Join(sysTmp, "dws-event-501", "dws-evt-abcd.sock")
+	metaDir := filepath.Join(t.TempDir(), "dws-event-501")
+	metaFallback := filepath.Join(metaDir, "dws-evt-abcd.sock")
+
+	discoverSystemTempDir = func() string { return sysTmp }
+	// 1. Meta matches primary (skipped as duplicate) and sysTmp fallback succeeds.
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: primary}, nil
+	}
+	c1, c2 := net.Pipe()
+	t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+	discoverDial = func(ep string) (net.Conn, error) {
+		if ep == sysFallback {
+			return c1, nil
+		}
+		return nil, errBusctlInjected
+	}
+	conn, err := dialDiscoverEndpoint("work", primary)
+	if err != nil || conn != c1 {
+		t.Fatalf("dialDiscoverEndpoint(sysFallback) = (%v, %v)", conn, err)
+	}
+
+	// 2. Meta equals sysFallback (exercises dedup loop against existing slice entries).
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: sysFallback}, nil
+	}
+	fallbacks := discoverFallbackEndpoints("work", primary)
+	if len(fallbacks) == 0 || fallbacks[0] != sysFallback {
+		t.Fatalf("dedup fallbacks = %v", fallbacks)
+	}
+
+	// 3. Mismatched meta basename is rejected, while matching meta endpoint is accepted.
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: filepath.Join(metaDir, "other.sock")}, nil
+	}
+	for _, ep := range discoverFallbackEndpoints("work", primary) {
+		if filepath.Base(ep) == "other.sock" {
+			t.Fatalf("unexpected mismatched meta endpoint %q", ep)
+		}
+	}
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: metaFallback}, nil
+	}
+	c3, c4 := net.Pipe()
+	t.Cleanup(func() { _ = c3.Close(); _ = c4.Close() })
+	discoverDial = func(ep string) (net.Conn, error) {
+		if ep == metaFallback {
+			return c3, nil
+		}
+		return nil, errBusctlInjected
+	}
+	conn, err = dialDiscoverEndpoint("work", primary)
+	if err != nil || conn != c3 {
+		t.Fatalf("dialDiscoverEndpoint(metaFallback) = (%v, %v)", conn, err)
+	}
+
+	// 4. BusEntry.IPCEndpoint prefers validated meta endpoint and QueryEntry falls back across TMPDIR.
+	entry := BusEntry{
+		WorkDir:      t.TempDir(),
+		Edition:      "open",
+		SourceKind:   dwsevent.SourceKindPersonalStream,
+		IdentityHash: "abcd",
+		State:        BusStateRunning,
+	}
+	canonical := entry.IPCEndpoint()
+	recorded := filepath.Join(t.TempDir(), "dws-event-501", filepath.Base(canonical))
+	entry.Meta = &bus.Meta{IPCEndpoint: recorded}
+	if got := entry.IPCEndpoint(); got != recorded {
+		t.Fatalf("BusEntry.IPCEndpoint() = %q, want %q", got, recorded)
+	}
+	wantLive := &transport.StatusResp{}
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: filepath.Join(metaDir, filepath.Base(canonical))}, nil
+	}
+	queryStatus = func(ep string) (*transport.StatusResp, error) {
+		if ep == filepath.Join(metaDir, filepath.Base(canonical)) {
+			return wantLive, nil
+		}
+		return nil, errBusctlInjected
+	}
+	if got := QueryEntry(entry); got.Live != wantLive {
+		t.Fatalf("QueryEntry fallback live = %+v", got.Live)
+	}
+	queryStatus = func(string) (*transport.StatusResp, error) { return nil, errBusctlInjected }
+	if got := QueryEntry(entry); got.Live != nil {
+		t.Fatalf("QueryEntry all-fail live = %+v, want nil", got.Live)
+	}
+
+	// 5. requestBusStopAny succeeds via fallback endpoint and returns primary error when all fail.
+	discoverReadMeta = func(string) (*bus.Meta, error) {
+		return &bus.Meta{IPCEndpoint: metaFallback}, nil
+	}
+	stopRequest = func(ep string) error {
+		if ep == metaFallback {
+			return nil
+		}
+		return errBusctlInjected
+	}
+	if err := requestBusStopAny("work", primary); err != nil {
+		t.Fatalf("requestBusStopAny fallback = %v", err)
+	}
+	stopRequest = func(string) error { return errBusctlInjected }
+	if err := requestBusStopAny("work", primary); !errors.Is(err, errBusctlInjected) {
+		t.Fatalf("requestBusStopAny all-fail = %v", err)
+	}
+}
+
 var _ io.Reader = (*queryErrorConn)(nil)

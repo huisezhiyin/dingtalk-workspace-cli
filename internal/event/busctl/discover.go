@@ -18,9 +18,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 
+	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/bus"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/event/transport"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/pkg/config"
 )
@@ -58,10 +62,81 @@ const (
 )
 
 var (
-	discoverDial     = transport.Dial
-	discoverMkdirAll = os.MkdirAll
-	discoverSpawn    = Spawn
+	discoverDial          = transport.Dial
+	discoverMkdirAll      = os.MkdirAll
+	discoverSpawn         = Spawn
+	discoverReadMeta      = bus.ReadMeta
+	discoverGOOS          = runtime.GOOS
+	discoverExecOutput    = execCommandOutput
+	discoverSystemTempDir = defaultSystemTempDir
 )
+
+func execCommandOutput(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).Output()
+}
+
+func defaultSystemTempDir() string {
+	if discoverGOOS != "darwin" {
+		return ""
+	}
+	out, err := discoverExecOutput("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func sameEndpointBasename(candidate, primary string) bool {
+	c := strings.TrimSpace(candidate)
+	return c != "" && filepath.Base(c) == filepath.Base(strings.TrimSpace(primary))
+}
+
+// discoverFallbackEndpoints returns additional candidate IPC endpoints for a
+// running bus whose parent process used a different TMPDIR than this caller
+// (for example, an Orca agent session with an isolated TMPDIR talking to a
+// bus started under macOS's default DARWIN_USER_TEMP_DIR). Every Unix socket
+// candidate still goes through transport.Dial's owner/permission checks.
+func discoverFallbackEndpoints(workDir, primary string) []string {
+	primary = strings.TrimSpace(primary)
+	var out []string
+	add := func(ep string) {
+		ep = strings.TrimSpace(ep)
+		if ep == primary {
+			return
+		}
+		for _, existing := range out {
+			if existing == ep {
+				return
+			}
+		}
+		out = append(out, ep)
+	}
+	if meta, err := discoverReadMeta(workDir); err == nil && meta != nil && sameEndpointBasename(meta.IPCEndpoint, primary) {
+		add(meta.IPCEndpoint)
+	}
+	if discoverGOOS != "windows" && filepath.IsAbs(primary) {
+		base := filepath.Base(primary)
+		userDir := filepath.Base(filepath.Dir(primary))
+		if sysTmp := discoverSystemTempDir(); filepath.IsAbs(sysTmp) {
+			add(filepath.Join(sysTmp, userDir, base))
+		}
+		add(filepath.Join("/tmp", userDir, base))
+	}
+	return out
+}
+
+func dialDiscoverEndpoint(workDir, primary string) (net.Conn, error) {
+	conn, err := discoverDial(primary)
+	if err == nil {
+		return conn, nil
+	}
+	for _, fallback := range discoverFallbackEndpoints(workDir, primary) {
+		if fbConn, fbErr := discoverDial(fallback); fbErr == nil {
+			return fbConn, nil
+		}
+	}
+	return nil, err
+}
 
 // Discover returns a connected net.Conn to the bus for cfg.ClientID. If the
 // bus is not running, Discover forks a new one and waits for it to come up.
@@ -102,8 +177,9 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 		cfg.DialDeadline = defaultDialDeadline
 	}
 
-	// Step 1: try dial.
-	if conn, err := discoverDial(cfg.IPCEndpoint); err == nil {
+	// Step 1: try dial (primary first, then recorded/system fallbacks if a
+	// running bus was started under a different TMPDIR).
+	if conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint); err == nil {
 		return conn, nil
 	}
 
@@ -131,7 +207,7 @@ func Discover(cfg DiscoverConfig) (net.Conn, error) {
 	backoff := cfg.DialBackoff
 	var lastDialErr error
 	for time.Now().Before(deadline) {
-		conn, err := discoverDial(cfg.IPCEndpoint)
+		conn, err := dialDiscoverEndpoint(cfg.WorkDir, cfg.IPCEndpoint)
 		if err == nil {
 			return conn, nil
 		}

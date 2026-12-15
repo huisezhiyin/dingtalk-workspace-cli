@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd"
 	"github.com/DingTalk-Real-AI/dingtalk-workspace-cli/internal/corecmd/contract"
@@ -72,6 +73,31 @@ func contextSourceMCPEndpoint(ctx context.Context, base *transport.Client, token
 	return discoverIdentityMCPEndpoint(ctx, base, token, headers, contextSourceMCPID, "Context")
 }
 
+var identityMCPEndpointRetryDelays = []time.Duration{500 * time.Millisecond, time.Second}
+
+func isRetryableIdentityMCPEndpointError(err error) bool {
+	var callErr *transport.CallError
+	return errors.As(err, &callErr) && callErr.Stage == transport.CallStageRequest
+}
+
+func callIdentityMCPEndpoint(ctx context.Context, client *transport.Client, metaEndpoint, mcpID string) (transport.ToolCallResult, error) {
+	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": mcpID})
+	for _, delay := range identityMCPEndpointRetryDelays {
+		if err == nil || !isRetryableIdentityMCPEndpointError(err) {
+			return result, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return result, err
+		case <-timer.C:
+		}
+		result, err = client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": mcpID})
+	}
+	return result, err
+}
+
 func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, token string, headers map[string]string, mcpID, name string) (string, error) {
 	metaEndpoint, ok := directRuntimeEndpoint(mcpMetaServerID, mcpMetaURLTool)
 	if !ok {
@@ -88,7 +114,7 @@ func discoverIdentityMCPEndpoint(ctx context.Context, base *transport.Client, to
 	if err := client.ValidateTrustedEndpoint(metaEndpoint); err != nil {
 		return "", err
 	}
-	result, err := client.CallTool(ctx, metaEndpoint, mcpMetaURLTool, map[string]any{"mcpId": mcpID})
+	result, err := callIdentityMCPEndpoint(ctx, client, metaEndpoint, mcpID)
 	if err != nil {
 		return "", fmt.Errorf("获取 %s MCP 服务地址: %w", name, err)
 	}

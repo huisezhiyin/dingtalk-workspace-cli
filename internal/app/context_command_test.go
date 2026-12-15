@@ -753,6 +753,90 @@ func TestCrossPlatformCoverageContextDocumentRejectsUnverifiedURLs(t *testing.T)
 	}
 }
 
+type contextRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f contextRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestCrossPlatformCoverageDiscoverIdentityMCPEndpointRetriesTransientRequestError(t *testing.T) {
+	origDelays := identityMCPEndpointRetryDelays
+	t.Cleanup(func() { identityMCPEndpointRetryDelays = origDelays })
+
+	const metaEndpoint = "https://mcp-gw.dingtalk.com/server/meta"
+	jsonOK := func(body string) *http.Response {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}
+	}
+
+	t.Run("retries transient timeout and succeeds", func(t *testing.T) {
+		identityMCPEndpointRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+		attempts := 0
+		base := transport.NewClient(&http.Client{Transport: contextRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+			attempts++
+			if attempts == 1 {
+				return nil, context.DeadlineExceeded
+			}
+			var rpcReq struct {
+				ID any `json:"id"`
+			}
+			body, _ := io.ReadAll(req.Body)
+			_ = json.Unmarshal(body, &rpcReq)
+			idBytes, _ := json.Marshal(rpcReq.ID)
+			return jsonOK(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"{\"mcpURL\":\"https://mcp-gw.dingtalk.com/server/runner-1\"}"}]}}`, idBytes)), nil
+		})})
+		res, err := callIdentityMCPEndpoint(context.Background(), base, metaEndpoint, xiaodingRunnerMCPID)
+		if err != nil || attempts != 2 || len(res.Blocks) == 0 {
+			t.Fatalf("callIdentityMCPEndpoint = (%+v, %v), attempts=%d", res, err, attempts)
+		}
+	})
+
+	t.Run("does not retry non-request HTTP auth failure", func(t *testing.T) {
+		identityMCPEndpointRetryDelays = []time.Duration{time.Millisecond}
+		attempts := 0
+		base := transport.NewClient(&http.Client{Transport: contextRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			attempts++
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":"unauthorized"}`)),
+			}, nil
+		})})
+		if _, err := callIdentityMCPEndpoint(context.Background(), base, metaEndpoint, xiaodingRunnerMCPID); err == nil || attempts != 1 {
+			t.Fatalf("expected immediate auth failure without retry, err=%v attempts=%d", err, attempts)
+		}
+	})
+
+	t.Run("stops retrying on context cancellation during backoff", func(t *testing.T) {
+		identityMCPEndpointRetryDelays = []time.Duration{time.Hour}
+		ctx, cancel := context.WithCancel(context.Background())
+		attempts := 0
+		base := transport.NewClient(&http.Client{Transport: contextRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			attempts++
+			cancel()
+			return nil, context.DeadlineExceeded
+		})})
+		if _, err := callIdentityMCPEndpoint(ctx, base, metaEndpoint, xiaodingRunnerMCPID); err == nil || attempts != 1 {
+			t.Fatalf("expected cancel stop, err=%v attempts=%d", err, attempts)
+		}
+	})
+
+	t.Run("exhausts retries on persistent request timeout", func(t *testing.T) {
+		identityMCPEndpointRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+		attempts := 0
+		base := transport.NewClient(&http.Client{Transport: contextRoundTripFunc(func(*http.Request) (*http.Response, error) {
+			attempts++
+			return nil, context.DeadlineExceeded
+		})})
+		if _, err := callIdentityMCPEndpoint(context.Background(), base, metaEndpoint, xiaodingRunnerMCPID); err == nil || attempts != 3 {
+			t.Fatalf("expected 3 total attempts, err=%v attempts=%d", err, attempts)
+		}
+	})
+}
+
 func TestCrossPlatformCoverageContextSpaceListDocumentsPagingModes(t *testing.T) {
 	root := newECTrialTestRoot()
 	tool := schemaContractPayloadForBoundCanonicals(t, root, "ec.set_list").Tools["ec.set_list"]

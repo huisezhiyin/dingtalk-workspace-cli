@@ -95,7 +95,7 @@ func Stop(cfg StopConfig) error {
 		return fmt.Errorf("busctl: find process %d: %w", pid, err)
 	}
 	if strings.TrimSpace(cfg.IPCEndpoint) != "" {
-		if err := stopRequest(cfg.IPCEndpoint); err == nil && stopWaitForBusExit(pid, cfg.Timeout) {
+		if requestBusStopAny(cfg.WorkDir, cfg.IPCEndpoint) == nil && stopWaitForBusExit(pid, cfg.Timeout) {
 			return nil
 		}
 	}
@@ -133,6 +133,19 @@ func Stop(cfg StopConfig) error {
 		return nil
 	}
 	return fmt.Errorf("busctl: bus pid=%d did not exit within %s", pid, cfg.Timeout)
+}
+
+func requestBusStopAny(workDir, primary string) error {
+	err := stopRequest(primary)
+	if err == nil {
+		return nil
+	}
+	for _, fallback := range discoverFallbackEndpoints(workDir, primary) {
+		if fbErr := stopRequest(fallback); fbErr == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 func requestBusStop(endpoint string) error {

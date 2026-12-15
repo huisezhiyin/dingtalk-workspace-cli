@@ -159,6 +159,7 @@ func Run(ctx context.Context, cfg Config) error {
 		SourceKind:   cfg.SourceKind,
 		IdentityHash: cfg.IdentityHash,
 		SourceID:     cfg.SourceID,
+		IPCEndpoint:  cfg.IPCEndpoint,
 		StartedAt:    time.Now().UTC(),
 		SDKVersion:   cfg.SDKVersion,
 		BusPID:       os.Getpid(),
