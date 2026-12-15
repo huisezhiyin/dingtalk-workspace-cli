@@ -267,15 +267,85 @@ esac''')
         self.env["DETECT"] = '{"ok":false,"code":"gray_not_enabled"}'
         self.assertIn("DWS dev runner 灰度", self.invoke("detect", "--org", "钉钉", ok=False))
 
-    def test_orca_rejects_static_bot_and_permission_overrides(self):
-        self.env["DWS_ORCA_BOT"] = "weekly-report"
+    def test_orca_rejects_terminal_model_conflict_and_permission_overrides(self):
+        self.env["DWS_ORCA_TERMINAL"] = "term_1"
         out = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
-        self.assertIn("自动发现", out)
-        self.assertIn("DWS_ORCA_BOT", out)
-        self.env.pop("DWS_ORCA_BOT", None)
+        self.assertIn("DWS_ORCA_TERMINAL", out)
+        self.env.pop("DWS_ORCA_TERMINAL", None)
         self.env["DWS_AGENT_PERMISSION_MODE"] = "bypass"
         out2 = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
         self.assertIn("权限", out2)
+        self.env.pop("DWS_AGENT_PERMISSION_MODE", None)
+        self.assertIn("不要同时指定", self.invoke("check", "--org", "钉钉", "--channel", "orca", "--bot", "b1", "--agent", "codex", ok=False))
+        self.assertIn("仅用于 Orca", self.invoke("check", "--org", "钉钉", "--channel", "codex", "--bot", "b1", ok=False))
+
+    def test_orca_bots_mode_auto_single_explicit_and_env_strip(self):
+        self.executable("orca", '''
+if [ -n "$ORCA_AGENT_SESSION_ID$ORCA_STRUCTURED_SESSION$ORCA_AGENT_SESSION_SPAWN_TOKEN$ORCA_TERMINAL_HANDLE" ]; then
+  echo "caller_env_leaked" >&2
+  exit 99
+fi
+case "$1 $2" in
+  "bot list")
+    echo "$ORCA_BOTS_JSON" ;;
+  "worktree show")
+    echo '{"ok":false,"error":{"code":"selector_not_found"}}'; exit 1 ;;
+  "agent installed")
+    echo '{"ok":true,"result":{"agents":[{"id":"codex","default":true}]}}' ;;
+esac''')
+        # Single local unpaused bot (remote bot ignored): auto-enters Orca Bots mode even if workdir is unopened in Orca.
+        self.env["ORCA_BOTS_JSON"] = json.dumps(dict(ok=True, result=dict(bots=[
+            dict(id="bot-main-1", name="Codex Bot", paused=False, server=None),
+            dict(id="bot-remote-1", name="Remote Bot", paused=False, server="srv-1"),
+        ])))
+        self.env["ORCA_AGENT_SESSION_ID"] = "sess-parent"
+        self.env["ORCA_STRUCTURED_SESSION"] = "1"
+        self.env["ORCA_AGENT_SESSION_SPAWN_TOKEN"] = "tok-parent"
+        self.env["ORCA_TERMINAL_HANDLE"] = "term_parent"
+        out = self.invoke("check", "--org", "钉钉", "--channel", "orca")
+        self.assertIn("Orca-Bots", out)
+        self.assertIn("主 Bot: Codex Bot", out)
+        self.invoke("start", "--org", "钉钉", "--channel", "orca", "--name", "MacBots")
+        self.assertEqual(self.log.read_text().splitlines(), [
+            "--profile", "a:u", "dev", "runner", "connect", "--channel", "orca",
+            "--orca-bot", "bot-main-1", "--name", "MacBots", "--agent-workdir", str(self.work), "--yes"])
+        self.log.unlink()
+
+        # Multiple local unpaused bots: refuses guessing and lists candidates; explicit --bot resolves by name (case-insensitive).
+        self.env["ORCA_BOTS_JSON"] = json.dumps(dict(ok=True, result=dict(bots=[
+            dict(id="bot-main-1", name="Codex Bot", paused=False, server=None),
+            dict(id="bot-sec-2", name="交班小助手", paused=False, server=None),
+            dict(id="bot-paused-3", name="暂停助手", paused=True, server=None),
+        ])))
+        amb = self.invoke("check", "--org", "钉钉", "--channel", "orca", ok=False)
+        self.assertIn("Codex Bot (bot-main-1)", amb)
+        self.assertIn("交班小助手 (bot-sec-2)", amb)
+        self.assertIn("--bot", amb)
+
+        self.invoke("start", "--org", "钉钉", "--bot", "codex bot", "--name", "MyBots")
+        self.assertEqual(self.log.read_text().splitlines(), [
+            "--profile", "a:u", "dev", "runner", "connect", "--channel", "orca",
+            "--orca-bot", "bot-main-1", "--name", "MyBots", "--agent-workdir", str(self.work), "--yes"])
+        self.log.unlink()
+
+        # Paused, missing, and model-override checks.
+        self.assertIn("已暂停", self.invoke("check", "--org", "钉钉", "--bot", "暂停助手", ok=False))
+        self.assertIn("未找到", self.invoke("check", "--org", "钉钉", "--bot", "不存在", ok=False))
+        self.env["DWS_AGENT_MODEL"] = "gpt-5"
+        self.assertIn("DWS_AGENT_MODEL", self.invoke("check", "--org", "钉钉", "--bot", "bot-main-1", ok=False))
+        self.env.pop("DWS_AGENT_MODEL", None)
+
+        # login-agent with --bot writes --orca-bot into plist.
+        self.invoke("login-agent", "--profile", "b:u", "--bot", "bot-sec-2", "--name", "BotsDaemon")
+        f, = (self.home / "Library/LaunchAgents").glob("*.plist")
+        cfg = plistlib.loads(f.read_bytes())
+        self.assertIn("--orca-bot", cfg["ProgramArguments"])
+        self.assertIn("bot-sec-2", cfg["ProgramArguments"])
+        self.assertNotIn("--orca-agent", cfg["ProgramArguments"])
+
+        # Explicit bots_disabled error prints clear Enable bots guidance.
+        self.env["ORCA_BOTS_JSON"] = '{"ok":false,"error":{"code":"bots_disabled"}}'
+        self.assertIn("Enable bots", self.invoke("check", "--org", "钉钉", "--bot", "codex bot", ok=False))
 
     def test_corrupt_existing_binary(self):
         self.cli.write_text("changed")

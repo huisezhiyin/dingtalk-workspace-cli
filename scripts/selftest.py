@@ -15,8 +15,8 @@ import time
 import uuid
 
 ROOT = Path.home() / "Library/Application Support/DingTalkQ"
-CLI = ROOT / "Orca/DWS-Orca-Mac-arm64-1762bf4/dws-runner"
-DIGEST = "3df7fcebdced0464967a74fcc8da233e18bcbae8d2d69481f1f30e1b6d5f6398"
+CLI = ROOT / "Orca/DWS-Orca-Mac-arm64-fd58690/dws-runner"
+DIGEST = "615d1aef67040dcb0970f952718f2d743dfaba64ccf2f2f948b63c3b7bd5ade8"
 BOT = "千问小钉"
 CHANNELS = ("codex", "claudecode", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi", "orca")
 
@@ -104,8 +104,13 @@ def session_map(args, bid):
     scope = args.profile + "\0" + bid
     if args.channel == "orca":
         scope += "\0" + str(args.workdir) + "\0" + args.agent
+        if getattr(args, "bot", ""):
+            scope += "\0bot\0" + args.bot
     key = hashlib.sha256(scope.encode()).hexdigest()[:32]
-    name = {"orca": "orca-sessions.json", "codex": "codex-threads.json"}.get(args.channel, "sessions.json")
+    if args.channel == "orca" and getattr(args, "bot", ""):
+        name = "orca-bot-sessions.json"
+    else:
+        name = {"orca": "orca-sessions.json", "codex": "codex-threads.json"}.get(args.channel, "sessions.json")
     folder = Path(os.environ.get("DWS_CONFIG_DIR") or Path.home() / ".dws") / "connect"
     path = folder / ("runner-" + key) / name
     try:
@@ -173,8 +178,9 @@ def exercise(args, run):
                                      dir=args.workdir, encoding="ascii") as f:
         f.write(one + "\n" + two + "\n")
         f.flush()
-        question = (f"请用本机节点「{args.name}」新开会话，只读当前工作目录下的 "
-                    f"{Path(f.name).name}，记住两行内容，只回复第一行原文，不要输出第二行或解释。")
+        target_file = str(Path(f.name)) if getattr(args, "bot", "") else f"当前工作目录下的 {Path(f.name).name}"
+        question = (f"请用本机节点「{args.name}」新开会话，只读 {target_file}，"
+                    "记住两行内容，只回复第一行原文，不要输出第二行或解释。")
         print("正在验证本机读取和结果回传。", flush=True)
         marker, owner = ask(run, cid, peer, owner, before[-1]["messageId"], question, one, two)
     first = session_map(args, bid)
@@ -199,12 +205,16 @@ def main():
     p.add_argument("--channel", choices=CHANNELS, required=True)
     p.add_argument("--name", required=True)
     p.add_argument("--agent", default="")
+    p.add_argument("--bot", default="")
     p.add_argument("--send-two-dms", action="store_true",
                    help="仅在用户明确授权本人小钉单聊两条自测消息后使用")
     args = p.parse_args()
     try:
         check_cli(args.profile)
-        require((args.channel == "orca") == bool(args.agent), "仅 Orca 需要传入选定的 Agent ID")
+        if args.channel == "orca":
+            require(bool(args.agent) != bool(args.bot), "Orca 渠道须且仅须传入 --agent（普通 Chat）或 --bot（主 Bot）")
+        else:
+            require(not args.agent and not args.bot, "仅 Orca 渠道支持传入 --agent 或 --bot")
         with CLI.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             exercise(args, lambda *a, **kw: call("--profile", args.profile, *a, **kw))

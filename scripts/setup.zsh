@@ -4,16 +4,16 @@ set -euo pipefail
 umask 077
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/Applications/Orca.app/Contents/Resources/bin"
 export DWS_NO_UPDATE_CHECK=1
+unset ORCA_AGENT_SESSION_ID ORCA_STRUCTURED_SESSION ORCA_AGENT_SESSION_SPAWN_TOKEN ORCA_TERMINAL_HANDLE ORCA_RUN_ID ORCA_DISPATCH_ID ORCA_DISPATCH_CAPABILITY
 base="$HOME/Library/Application Support/DingTalkQ/Orca"
-# Pinned Orca Chat preview bundle (1762bf4). Native Orca Bots currently requires
-# a dev build from branch wuyue/orca-bots-20261214 (plus Runtime, MCP 11231
-# register/heartbeat/claim/start contract updates, and orcaBots gray). Update
-# bundle, release, zip_sha, bin_sha, and references/onboarding.md together at
-# release packaging.
-bundle=DWS-Orca-Mac-arm64-1762bf4
-release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261214-1762bf4
-zip_sha=4d334c244e593d9a3c28aa2c2e37fcc3f6b500866c07386d4e5aa63038065062
-bin_sha=3df7fcebdced0464967a74fcc8da233e18bcbae8d2d69481f1f30e1b6d5f6398
+# Pinned macOS arm64 preview bundle (fd58690, includes native Orca Bots,
+# default Bot Home routing, unopened workdir fallback, and parent Orca env
+# stripping). Update bundle, release, zip_sha, bin_sha, scripts/selftest.py,
+# and references/onboarding.md together at release packaging.
+bundle=DWS-Orca-Mac-arm64-fd58690
+release=https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/download/orca-preview-20261215-fd58690
+zip_sha=cb47c0e1a0a3920e41b572c00c8a5d779f4c913455be667ae9188c5e1f173867
+bin_sha=615d1aef67040dcb0970f952718f2d743dfaba64ccf2f2f948b63c3b7bd5ade8
 dir="$base/$bundle"
 cli="$dir/dws-runner"
 fail() { print -ru2 -- "$*"; exit 1; }
@@ -24,9 +24,9 @@ verify() {
 action=${1:-help}
 case "$action" in
   prepare|detect|check|start|status|login-agent) shift ;;
-  *) fail '用法：setup.zsh prepare | detect | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--channel 渠道] [--agent Orca内部ID] [--workdir 目录] [--name 节点名]' ;;
+  *) fail '用法：setup.zsh prepare | detect | check | start | status | login-agent [--org 企业 | --profile corpId:userId] [--channel 渠道] [--bot Orca主Bot名或ID | --agent Orca内部ID] [--workdir 目录] [--name 节点名]' ;;
 esac
-org='' selector='' channel='' agent='' node='' work=''
+org='' selector='' channel='' agent='' bot='' node='' work=''
 while (( $# )); do
   [[ -n ${2:-} && $2 != --* ]] || fail "缺少参数值 $1"
   case "$1" in
@@ -34,6 +34,7 @@ while (( $# )); do
     --profile) selector=$2 ;;
     --channel) channel=$2 ;;
     --agent) agent=$2 ;;
+    --bot) bot=$2 ;;
     --name) node=$2 ;;
     --workdir) work=$2 ;;
     *) fail "未知参数 $1" ;;
@@ -103,11 +104,19 @@ if [[ $action == detect ]]; then
   }'
   exit 0
 fi
-# Older callers selected Orca explicitly through --agent.
+# Older callers selected Orca explicitly through --agent; Orca Bots callers may pass --bot.
+if [[ -n $agent && -n $bot ]]; then
+  fail '请只选择 --bot（Orca 默认主 Bot）或 --agent（普通 Orca Chat），不要同时指定。'
+fi
 if [[ -n $agent ]]; then
   [[ $channel != auto ]] || channel=orca
   channel=${channel:-orca}
   [[ $channel == orca ]] || fail '--agent 仅用于 Orca 内部的 Agent。'
+fi
+if [[ -n $bot ]]; then
+  [[ $channel != auto ]] || channel=orca
+  channel=${channel:-orca}
+  [[ $channel == orca ]] || fail '--bot 仅用于 Orca 主 Bot 模式。'
 fi
 result=$(runner_query list --include-offline)
 items=$(jq -ce 'select(.ok==true) | .data | select(type=="object" and has("items")) | .items | select(type=="array" or .==null) | . // []' <<<"$result") || fail '节点查询结果异常，未连接。'
@@ -144,34 +153,87 @@ work=${work:A}
 extra=()
 case "$channel" in
   orca)
-    [[ -z ${DWS_ORCA_BOT:-}${DWS_ORCA_TERMINAL:-}${DWS_AGENT_PERMISSION_MODE:-}${DWS_AGENT_APPROVAL_MODE:-} ]] ||
-      fail 'Orca 节点会自动发现并动态调度本机 Orca Bots，且权限由 Orca 管理，请取消 DWS_ORCA_BOT、DWS_ORCA_TERMINAL 和 DWS 权限覆盖。'
+    [[ -z ${DWS_ORCA_TERMINAL:-}${DWS_AGENT_PERMISSION_MODE:-}${DWS_AGENT_APPROVAL_MODE:-} ]] ||
+      fail 'Orca（含 Chat 与 Bots）的执行权限与收件终端由本机 Orca 自动管理，请取消 DWS_ORCA_TERMINAL 和 DWS 权限覆盖。'
     command -v orca >/dev/null || fail '请从 Orca 设置安装 CLI。'
+    bot=${bot:-${DWS_ORCA_BOT:-}}
     agent=${agent:-${DWS_ORCA_AGENT:-}}
-    if orca worktree show --environment local --worktree "path:$work_abs" --json | jq -e '.ok==true' >/dev/null; then
-      work=$work_abs
-    elif [[ $work != $work_abs ]] && orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null; then
-      :
+    [[ -z $bot || -z $agent ]] || fail '请只选择 --bot（Orca 默认主 Bot）或 --agent（普通 Orca Chat），不要同时指定。'
+    orca_mode='chat'
+    bots_probe=''
+    if [[ -n $bot ]]; then
+      orca_mode='bot'
+    elif [[ -z $agent ]]; then
+      bots_probe=$(orca bot list --environment local --json 2>/dev/null || true)
+      if jq -e '.ok==true and (.result.bots|type=="array") and ([.result.bots[]|select(.server==null)]|length>0)' >/dev/null 2>&1 <<<"$bots_probe"; then
+        orca_mode='bot'
+      fi
+    fi
+    if [[ $orca_mode == bot ]]; then
+      [[ -z ${DWS_AGENT_MODEL:-} ]] || fail 'Orca Bot 使用自己的默认模型，请取消 DWS_AGENT_MODEL。'
+      bots_resp=$bots_probe
+      if [[ -z $bots_resp ]]; then
+        bots_resp=$(orca bot list --environment local --json 2>/dev/null || true)
+      fi
+      if jq -e '.ok==false and .error.code=="bots_disabled"' >/dev/null 2>&1 <<<"$bots_resp"; then
+        fail '本机 Orca 尚未开启 Bots（Settings › Bots › Enable bots）。开启并创建第一个 Bot 后重试，或改用 --agent 连接普通 Orca Chat。'
+      fi
+      local_bots=$(jq -ce 'select(.ok==true)|.result.bots|select(type=="array")|[.[]|select(.server==null)]' <<<"$bots_resp" 2>/dev/null) ||
+        fail '读取本机 Orca Bot 失败。请确认 Orca 已运行并开启 Settings › Bots › Enable bots，或改用 --agent 连接普通 Orca Chat。'
+      if [[ -n $bot ]]; then
+        matched=$(jq -c --arg b "$bot" '[.[]|select(.id==$b or ((.name//"")|ascii_downcase)==($b|ascii_downcase))]' <<<"$local_bots")
+        mcount=$(jq length <<<"$matched")
+        (( mcount > 0 )) || fail "未找到本机 Orca Bot「$bot」。请运行 orca bot list 核对，或改用 --agent 连接普通 Orca Chat。"
+        (( mcount == 1 )) || fail "存在多个同名本机 Orca Bot「$bot」，请改用 Bot ID 传给 --bot。"
+        jq -e '.[0].paused != true' >/dev/null <<<"$matched" || fail "本机 Orca Bot「$bot」已暂停，请先在 Orca 恢复。"
+        bot_id=$(jq -er '.[0].id' <<<"$matched")
+        bot_name=$(jq -er '.[0].name // .[0].id' <<<"$matched")
+      else
+        active_bots=$(jq -c '[.[]|select(.paused!=true)]' <<<"$local_bots")
+        acount=$(jq length <<<"$active_bots")
+        if (( acount == 0 )); then
+          fail '本机 Orca Bot 当前均已暂停，请先在 Orca 恢复，或改用 --agent 连接普通 Orca Chat。'
+        elif (( acount > 1 )); then
+          jq -r '.[]|"\(.name // .id) (\(.id))"' <<<"$active_bots" >&2
+          fail '本机有多个可用的 Orca Bot，请用 --bot 指定默认主 Bot（名称或 ID），或改用 --agent 连接普通 Orca Chat。'
+        fi
+        bot_id=$(jq -er '.[0].id' <<<"$active_bots")
+        bot_name=$(jq -er '.[0].name // .[0].id' <<<"$active_bots")
+      fi
+      [[ $bot_id =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] || fail '无法确认本机 Orca Bot 身份。'
+      if orca worktree show --environment local --worktree "path:$work_abs" --json 2>/dev/null | jq -e '.ok==true' >/dev/null 2>&1; then
+        work=$work_abs
+      fi
+      node=${node:-Orca-Bots}
+      extra=(--orca-bot "$bot_id")
+      executable=${commands[orca]}
+      display="Orca Bots / 主 Bot: $bot_name"
     else
-      fail '请确认 Orca 已启动并打开所选目录。'
+      if orca worktree show --environment local --worktree "path:$work_abs" --json | jq -e '.ok==true' >/dev/null; then
+        work=$work_abs
+      elif [[ $work != $work_abs ]] && orca worktree show --environment local --worktree "path:$work" --json | jq -e '.ok==true' >/dev/null; then
+        :
+      else
+        fail '请确认 Orca 已启动并打开所选目录。'
+      fi
+      agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
+      if [[ -z $agent ]]; then
+        agent=$(jq -er 'if length==1 then . else [.[]|select(.default==true)] end|select(length==1)|.[0].id' <<<"$agents") || fail '请在 Orca 里选择要使用的工具。'
+      fi
+      [[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
+      if [[ -z $node ]]; then
+        case "$agent" in
+          codex) node=Orca-Codex ;;
+          opencode2) node=Orca-OpenCode2 ;;
+          opencode) node=Orca-OpenCode ;;
+          *) node="Orca-$agent" ;;
+        esac
+      fi
+      extra=(--orca-agent "$agent")
+      executable=${commands[orca]}
+      display="Orca / $agent"
+      [[ $agent != opencode2 ]] || display='Orca / OpenCode 2 (opencode2)'
     fi
-    agents=$(orca agent installed --environment local --worktree "path:$work" --json | jq -ce 'select(.ok==true)|.result.agents|select(type=="array")') || fail '读取 Orca Agent 失败。'
-    if [[ -z $agent ]]; then
-      agent=$(jq -er 'if length==1 then . else [.[]|select(.default==true)] end|select(length==1)|.[0].id' <<<"$agents") || fail '请在 Orca 里选择要使用的工具。'
-    fi
-    [[ $agent =~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' ]] && jq -e --arg a "$agent" 'any(.[];.id==$a)' <<<"$agents" >/dev/null || fail '所选 Agent 不可用，未改派。'
-    if [[ -z $node ]]; then
-      case "$agent" in
-        codex) node=Orca-Codex ;;
-        opencode2) node=Orca-OpenCode2 ;;
-        opencode) node=Orca-OpenCode ;;
-        *) node="Orca-$agent" ;;
-      esac
-    fi
-    extra=(--orca-agent "$agent")
-    executable=${commands[orca]}
-    display="Orca / $agent"
-    [[ $agent != opencode2 ]] || display='Orca / OpenCode 2 (opencode2)'
     ;;
   opencode)
     fail '请通过 Orca 使用 OpenCode（--channel orca --agent opencode2），不提供直连 OpenCode 通道。'

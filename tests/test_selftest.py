@@ -137,5 +137,16 @@ class DmTest(unittest.TestCase):
                 self.assertEqual(list(self.work.iterdir()), [])
 
 
+    def test_orca_bot_mode_uses_full_path_and_bot_session_store(self):
+        self.args = SimpleNamespace(workdir=self.work, profile="corp:user", name="Orca-Bots",
+                                    channel="orca", agent="", bot="bot-main-1", send_two_dms=True)
+        self.node = dict(name=self.args.name, state="ready", channel="orca", online=True,
+                         activeTasks=0, workspaceName=self.work.name, bindingId="b1")
+        self.exercise()
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn(str(self.work), self.rows[2]["text"])
+        self.assertIn("通过", self.output.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
