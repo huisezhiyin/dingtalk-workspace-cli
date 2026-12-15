@@ -84,7 +84,9 @@ class Packages(unittest.TestCase):
             url = f"https://github.com/huisezhiyin/dingtalk-workspace-cli/archive/refs/heads/{name}.zip"
             self.assertIn(url, command)
             with tempfile.TemporaryDirectory(prefix="skill test ") as tmp:
-                # Substitute only transport. Exercise the actual extraction and hash checks.
+                # macOS mktemp with no template can ignore TMPDIR. Keep all
+                # extracted fixtures (including failed checks) inside this test.
+                command = command.replace('/usr/bin/mktemp -d)', '/usr/bin/mktemp -d "$TMPDIR/guide.XXXXXXXX")')
                 stub = Path(tmp) / "curl"
                 stub.write_text('#!/bin/zsh -f\n[[ $argv[-3] == "$URL" && $argv[-2] == -o ]] || exit 2\n'
                                 'cp "$TMPDIR/source.zip" "$argv[-1]"\n')
@@ -105,6 +107,7 @@ class Packages(unittest.TestCase):
                         if change == "ok":
                             self.assertEqual(p.returncode, 0, p.stderr)
                             root = Path(p.stdout.split("skill_dir=")[1].strip())
+                            self.assertTrue(root.resolve().is_relative_to(Path(tmp).resolve()))
                             self.assertEqual((root / "SKILL.md").read_text(), page)
                         else:
                             self.assertNotEqual(p.returncode, 0)
