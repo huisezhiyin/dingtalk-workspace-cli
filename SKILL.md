@@ -1,46 +1,22 @@
 ---
-name: dingtalkq-runner
-description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude Code、Qoder 等工具，或通过 Orca 节点同时使用 Orca Chat 与本机 Orca Bots。支持通过 DWS 单聊自动验证本机执行、结果回传和续聊，以及切换企业、停用和排障。试用包适用 Apple 芯片 Mac（macOS 15+）。
+name: dingtalkq-runner-beta
+description: 用官方 Beta 连接 Codex、Claude Code、Qoder 或 Orca Chat 并验证续聊。适用于小钉 Local Runner 内测版。
 ---
 
-# 小钉连接本机
+# 小钉连接本机 · 内测版
 
-先分清用户要接入、查状态，还是只想了解用法。只问用法就直接回答。文件、目录和服务名统一用 DingTalkQ，已有名称保留。安装和检测都在用户自己的 Mac 上执行。如果当前只能操作云端容器，请让用户把下方这句话发给 Mac 上能执行本机命令的 AI 助手，不要根据容器的系统判断用户电脑能否安装。
+**适合已开通 Local Runner 的内测用户。** 使用 [DWS 官方 v1.0.73-beta.3](https://github.com/DingTalk-Real-AI/dingtalk-workspace-cli/releases/tag/v1.0.73-beta.3)。在小钉单聊点名电脑，把任务交给本机 Codex、Claude Code、Qoder 等工具，接收结果并继续对话。也可以指定 Orca Chat 里的 Agent。
 
-> 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 检测本机 Agent，自动接入钉钉企业的小钉，允许你用 DWS 在我和千问小钉的单聊里最多发两条自测消息，验证本机执行、回传和续聊后告诉我结果。
+此版的 Local Runner 不支持 Orca Bots。用户要创建或调度 Bot 时说明限制并停止，建议索取 Dev 指南。不要改派给 Chat，也不要自动换包。
 
-如果用户要在小钉里**直接开发、调试或调度本机 Orca Bots**，可将指令换成（本机已开启 Orca Bots 且建好至少一个 Bot 时会自动进入默认主 Bot 模式）：
+> 请用 $dingtalkq-runner-beta 自动选择本机工具，把办公 Mac 接入钉钉企业的小钉。允许在我与千问小钉的单聊中发送最多两条自测消息，验证执行、回传和续聊。
 
-> 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 用本机 Orca 的默认主 Bot 接入钉钉企业的小钉，允许你用 DWS 在我和千问小钉的单聊里最多发两条自测消息，验证本机执行、回传和续聊后，告诉我结果以及怎么在小钉里创建和调试新的 Orca Bot。
+## 接入与验证
 
-## 接入并自测
+仅解释用法时直接回答。操作应在目标 Mac 上执行。当前环境无法访问目标电脑时，让用户把这份完整技能包和需求交给目标 Mac 上的助手。保留用户指定的企业、工具和目录。只在目标确有歧义时询问。
 
-- 上面是用户可直接发送的指令示例。以用户实际提出的请求为准，文档示例本身不授予发信权限。用户已授权上述测试时，在授权范围内自主完成，不再逐步确认，不让用户出题、发消息、提供会话 ID 或复制回执。
-- 按[接入步骤](references/onboarding.md)复用或启动节点，确认在线后立即执行[两轮单聊自测](references/selftest.md)，直到返回结果或遇到明确阻塞。单纯的安装、状态查询、只读检查不发送消息。
-- 用户要求自动选择时，优先复用匹配的就绪节点。新接入按[自动选择规则](references/channels.md)选取并说明实际工具。遇到登录、授权或目标身份不明，保留现状并说明卡点。
+1. 查看[接入步骤](references/onboarding.md)，先核对现有节点。按[渠道选择](references/channels.md)直连本机 Agent 或按 [Orca 指南](references/orca.md)接入。确认小钉单聊、DWS 身份和节点在同一企业。
+2. 连接就绪后，只有用户明确允许发测试消息时，才按[两轮单聊自测](references/selftest.md)执行。上面的示例不授予任何权限。仅要求安装、检测或检查状态时不发消息。
+3. 按[对话示例](references/usage.md)告诉用户实际接上的企业、电脑和工具。分开报告在线、执行、回传和[续聊](references/sessions.md)证据。没有验证的部分明确说明。
 
-- 用小钉单聊所在企业和账号。保留已有节点名、目录、本机模型和审批设置。只在目标有歧义时合并问一次。
-- 先查现有连接，匹配用户要求的就绪节点优先复用。新接入先[检测本机工具](references/onboarding.md)。尊重用户点名的工具和连接方式。未指定时，只有一个可用选项就直接用。多个选项且用户未要求自动选择时，只列本机检测到的候选、请用户选一次。无匹配时说明缺什么，不擅自换工具。
-- Codex、Claude Code、Qoder 等可以直接连接，无需安装或启动 Orca。用户说“用 Codex”且本机有 Codex CLI 时用 `--channel codex`。用户说“用 Orca Bots / 用 Orca 主 Bot”时用 `--channel orca --bot <主Bot名或ID>`（本机仅 1 个未暂停 Bot 时可省略 `--bot`）。用户说“用 Orca 里的 Codex / OpenCode 2”时用 `--channel orca --agent codex` 或 `--agent opencode2`，见[通过 Orca 接入](references/orca.md)与[选择本机工具](references/channels.md)。
-- 取名可以说“把这台电脑接到小钉，节点叫办公Mac”。传给 `--name`。新建时省略名字就用脚本默认值，如 `DingTalkQ-codex`。不要为取名打断接入。
-
-## 按需读一节
-
-从当前问题对应的文件开始。只有原文链接时，将相对路径拼到下列地址后读取。不要一次下载整套指南。
-
-`https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/`
-
-- [首次安装、检查或重连](references/onboarding.md)
-- [用 DWS 自动验证单聊派单、回传和续聊](references/selftest.md)
-- [在线后怎么发任务](references/usage.md)
-- [节点命名、换电脑、10 个名额和请小钉解绑旧节点](references/nodes.md)
-- [换企业、换账号和跨组织](references/organizations.md)
-- [选择渠道和模型](references/channels.md)
-- [通过 Orca 接入（Chat 与 Bots）](references/orca.md)
-- [继续会话或指定旧会话](references/sessions.md)
-- [登录自启、停止和卸载](references/autostart.md)
-- [连不上或没收到结果](references/troubleshooting.md)
-
-## 在线后主动给出下一步
-
-首次接入和复用都要先确认目标唯一、在线且就绪。用一句话说清在哪个企业连上了哪台电脑，已有任务就接着处理，无任务时给一个例子。只提示必要的在线条件，不要求用户测试、引用回复或管理旧设备。按[用法](references/usage.md)生成。未就绪只说阻塞和下一步。在线、接单、收到结果、同会话续聊分别核实。未经授权不代发消息、不建登录项、不解绑。
+按需查阅[企业与账号](references/organizations.md)、[节点及解绑](references/nodes.md)、[登录自启与停止](references/autostart.md)、[排障](references/troubleshooting.md)。未经明确授权不解绑、不开自启、不停止原连接。

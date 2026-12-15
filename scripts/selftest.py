@@ -15,8 +15,8 @@ import time
 import uuid
 
 ROOT = Path.home() / "Library/Application Support/DingTalkQ"
-CLI = ROOT / "Orca/DWS-Orca-Mac-arm64-95868df/dws-runner"
-DIGEST = "5c8d7f49bd304edfc8d9adad57ecea5c378d9bfb2a871a6d1661d774b87773fd"
+CLI = ROOT / "Beta/DWS-Mac-arm64-v1.0.73-beta.3/dws-runner"
+DIGEST = "02fe0a6d79a424e8868085e512ae55817e4d40111a9a1634e849cab3fd12471c"
 BOT = "千问小钉"
 CHANNELS = ("codex", "claudecode", "qoder", "qoderwork", "codebuddy", "workbuddy", "pi", "orca")
 
@@ -205,16 +205,12 @@ def main():
     p.add_argument("--channel", choices=CHANNELS, required=True)
     p.add_argument("--name", required=True)
     p.add_argument("--agent", default="")
-    p.add_argument("--bot", default="")
     p.add_argument("--send-two-dms", action="store_true",
                    help="仅在用户明确授权本人小钉单聊两条自测消息后使用")
     args = p.parse_args()
     try:
+        require(bool(args.agent) == (args.channel == "orca"), "仅 Orca Chat 需要 --agent")
         check_cli(args.profile)
-        if args.channel == "orca":
-            require(bool(args.agent) != bool(args.bot), "Orca 渠道须且仅须传入 --agent（普通 Chat）或 --bot（主 Bot）")
-        else:
-            require(not args.agent and not args.bot, "仅 Orca 渠道支持传入 --agent 或 --bot")
         with CLI.open("rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             exercise(args, lambda *a, **kw: call("--profile", args.profile, *a, **kw))

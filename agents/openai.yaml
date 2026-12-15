@@ -1,4 +1,4 @@
 interface:
-  display_name: "小钉（DingTalkQ）连接本机"
-  short_description: "检测并连接本机 Codex、Claude Code、Qoder 等工具或 Orca Chat"
-  default_prompt: "用 $dingtalkq-runner 自动选择本机可用的 Agent 接入钉钉企业的小钉，保留已有配置。允许用 DWS 在我与千问小钉的单聊里最多发两条自测消息，验证本机执行、回传和续聊后告诉我结果。"
+  display_name: "小钉连接本机 · 内测版"
+  short_description: "用官方 Beta 连接 Codex、Claude Code、Qoder 或 Orca Chat 并验证续聊"
+  default_prompt: "用 $dingtalkq-runner-beta 检测本机可用工具，保留已有连接，先告诉我接入方案。"
