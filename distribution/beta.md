@@ -2,4 +2,6 @@
 
 此版的 Local Runner 不支持 Orca Bots。用户要创建或调度 Bot 时说明限制并停止，建议索取 Dev 指南。不要改派给 Chat，也不要自动换包。
 
-> 请用 $@NAME@ 自动选择本机工具，把办公 Mac 接入钉钉企业的小钉。允许在我与千问小钉的单聊中发送最多两条自测消息，验证执行、回传和续聊。
+把下面这句话交给目标 Mac 上的 AI 助手即可，无需手动下载。
+
+> 请按 https://github.com/huisezhiyin/dingtalk-workspace-cli/blob/@NAME@/SKILL.md 自动选择本机工具，接入钉钉企业的小钉。保留已有连接，告诉我节点名和怎么用。

@@ -1,5 +1,6 @@
 """Exercise the shipped scripts without real DWS identities, messages or nodes."""
 import hashlib
+import os
 import posixpath
 import re
 import subprocess
@@ -64,13 +65,50 @@ class Packages(unittest.TestCase):
                 self.assertNotIn("orca bot list", setup)
                 self.assertNotIn("--orca-bot", setup)
                 self.assertNotIn("--bot", probe)
-                self.assertNotIn("huisezhiyin", "".join(files.values()))
+                # Only the guide itself comes from the fork. DWS is official.
+                self.assertNotIn("huisezhiyin", setup + probe)
+                self.assertNotIn("orca-preview-", "".join(files.values()))
                 for filename, content in files.items():
                     if filename.endswith(".md"):
                         self.assertNotIn("--bot", content)
             else:
                 self.assertEqual(setup, build.read(build.ROOT / "scripts/setup.zsh"))
                 self.assertEqual(probe, build.read(build.ROOT / "scripts/selftest.py"))
+
+    def test_link_bootstrap_verifies_edition_and_files(self):
+        for edition in ("beta", "dev"):
+            name, files = build.render(edition)
+            page = files["SKILL.md"]
+            self.assertIn(f"/blob/{name}/SKILL.md", page)
+            command = re.search(r"\x60{3}zsh\n(.*?)\x60{3}", page, re.S)[1]
+            url = f"https://github.com/huisezhiyin/dingtalk-workspace-cli/archive/refs/heads/{name}.zip"
+            self.assertIn(url, command)
+            with tempfile.TemporaryDirectory(prefix="skill test ") as tmp:
+                # Substitute only transport. Exercise the actual extraction and hash checks.
+                stub = Path(tmp) / "curl"
+                stub.write_text('#!/bin/zsh -f\n[[ $argv[-3] == "$URL" && $argv[-2] == -o ]] || exit 2\n'
+                                'cp "$TMPDIR/source.zip" "$argv[-1]"\n')
+                stub.chmod(0o700)
+                command = command.replace("/usr/bin/curl", '"$TMPDIR/curl"')
+                other = build.render("beta" if edition == "dev" else "dev")[1]
+                for change in ("ok", "scripts/setup.zsh", "scripts/selftest.py",
+                               "references/onboarding.md", "wrong-edition"):
+                    with self.subTest(edition=edition, change=change):
+                        payload = other if change == "wrong-edition" else files
+                        with ZipFile(Path(tmp) / "source.zip", "w") as archive:
+                            for path, data in payload.items():
+                                archive.writestr(f"dingtalk-workspace-cli-{name}/{path}",
+                                                 data + ("changed" if change == path else ""))
+                        p = subprocess.run(["/bin/zsh", "-f", "-c", command], cwd=tmp,
+                                           env=dict(os.environ, TMPDIR=tmp, URL=url),
+                                           text=True, capture_output=True, timeout=15)
+                        if change == "ok":
+                            self.assertEqual(p.returncode, 0, p.stderr)
+                            root = Path(p.stdout.split("skill_dir=")[1].strip())
+                            self.assertEqual((root / "SKILL.md").read_text(), page)
+                        else:
+                            self.assertNotEqual(p.returncode, 0)
+                            self.assertNotIn("skill_dir=", p.stdout)
 
     def test_beta_uses_real_shared_fixtures(self):
         with tempfile.TemporaryDirectory() as home:

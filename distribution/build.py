@@ -121,7 +121,6 @@ description: {description}。适用于小钉 Local Runner {title}。
         raise ValueError("Review the Dev guide before changing the preview build")
     files["scripts/setup.zsh"] = setup
     files["scripts/selftest.py"] = probe
-    files["SKILL.md"] += "\n" + read(HERE / "common.md")
     refs = ROOT / "references"
     for topic in ("autostart", "organizations", "channels", "nodes", "orca", "sessions",
                   "usage", "troubleshooting", "onboarding", "selftest"):
@@ -139,6 +138,13 @@ description: {description}。适用于小钉 Local Runner {title}。
         elif edition == "beta" and topic not in ("organizations", "autostart"):
             body = read(HERE / "beta" / src.name)
         files[f"references/{src.name}"] = body
+    # Pin both scripts and their instructions in the entry page. A cached
+    # page must not silently bootstrap a different revision or edition.
+    manifest = "".join(f"{digest(files[path])}  {path}\n" for path in sorted(files)
+                       if path.startswith(("references/", "scripts/")))
+    files["SHA256SUMS"] = manifest
+    entry = read(HERE / "common.md").replace("@NAME@", name)
+    files["SKILL.md"] += "\n" + replace_once(entry, "@MANIFEST@", digest(manifest))
     return name, files
 
 
