@@ -8,17 +8,15 @@
 
 ## 准备
 
-各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261214-1762bf4)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca。使用包内的 dws-runner，不运行包里的 Orca 快捷启动器，不替换系统 dws。
-
-> 版本说明：当前固定试用包 `1762bf4` 仅含直连渠道与 **Orca Chat** 预览能力，**不含**原生 Orca Bots。原生 Orca Bots 现阶段依赖开发分支 `wuyue/orca-bots-20261214` 编译的 `dws-runner` 及服务端 Runtime、MCP 网关（`register`/`heartbeat` 与 `claim`/`start` 契约）与 `orcaBots` 灰度；正式发包时统一更新 `scripts/setup.zsh` 内的包名、下载地址、SHA-256 及下方 `setup.zsh` 固定链接与校验值。
+各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261215-fd58690)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca；同时已内置**原生 Orca Bots（默认主 Bot Home 路由、5 秒自动发现、未打开工作区回退与父级 Orca 环境变量剥离）**、Orca Chat（含 OpenCode 2）及各直连渠道。使用包内的 `dws-runner`，不替换系统 `dws`。
 
 ```sh
 (
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/57f55f56ec9c6ca2e11bb9926ef6a4fad2911cf1/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' b3331127aca5a93646a2ed21590240f07898f41123b01f5be0fedadeac7b55be "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/64f78a288113e2ee39121b63215634d2e6c11a22/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' 53fab88ea3a11ed4b0de427803b88bd3254fb4f98f409ee8c0030955aae63eb1 "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
@@ -47,18 +45,22 @@ mkdir -p "$work"
 
 下载新包不会更新正在运行的 `dws-daemon`。若仍在跑旧版，尤其是收到“[Orca] 消息已受理，但未能确认本轮结果”时，先查看原 Chat 的执行结果和待审批项，不重复派单。
 
-1. 核对对应进程或登录项的可执行文件路径、企业、节点名、工作目录和内部 Agent。当前试用包是 `DWS-Orca-Mac-arm64-1762bf4`。保留旧目录和会话。
+1. 核对对应进程或登录项的可执行文件路径、企业、节点名、工作目录和主 Bot / 内部 Agent。当前试用包是 `DWS-Orca-Mac-arm64-fd58690`。保留旧目录和会话。
 2. 确认该节点没有活动任务且获准停机后，按原启动方式只停这个连接。前台和登录项见 [停止说明](autostart.md)，旧守护进程用原管理工具停。无法确定归属时先不要停，也不要批量杀进程。
 3. 回读确认旧连接已离线或停用。用上方校验过的脚本和原参数执行下方检查、启动和状态核对。若原来使用登录项，先核对其路径，避免下次登录又拉起旧包。
 
 ## 先检查再启动
 
-在 zsh 中将变量设为上述实际值。node 取用户指定名或重连原名，新建可留空。orca_id 只用于已选定的 Orca 内部 Agent。每一步成功再继续。比如用户要把 Codex 直连接入钉钉，节点叫办公Mac，唯一钉钉身份下的预检命令是 `/bin/zsh -f "$helper" check --org 钉钉 --channel codex --name 办公Mac --workdir "$work"`。通用流程如下。
+在 zsh 中将变量设为上述实际值。`node` 取用户指定名或重连原名，新建可留空。Orca 主 Bot 模式传 `orca_bot`（`--bot`），普通 Orca Chat 模式传 `orca_id`（`--agent`），二者互斥。每一步成功再继续。比如用户要用本机 Orca 主 Bot 接入钉钉，唯一钉钉身份下的预检命令是 `/bin/zsh -f "$helper" check --org 钉钉 --channel orca --bot "$orca_bot" --workdir "$work"`（仅 1 个未暂停 Bot 时可省略 `--bot`）；直连 Codex 且节点叫办公Mac 时为 `/bin/zsh -f "$helper" check --org 钉钉 --channel codex --name 办公Mac --workdir "$work"`。通用流程如下。
 
 ```zsh
 opts=(--profile "$profile" --channel "$channel" --workdir "$work")
 if [[ -n ${node:-} ]]; then opts+=(--name "$node"); fi
-if [[ $channel == orca && -n ${orca_id:-} ]]; then opts+=(--agent "$orca_id"); fi
+if [[ $channel == orca && -n ${orca_bot:-} ]]; then
+  opts+=(--bot "$orca_bot")
+elif [[ $channel == orca && -n ${orca_id:-} ]]; then
+  opts+=(--agent "$orca_id")
+fi
 /bin/zsh -f "$helper" check "${opts[@]}"
 ```
 

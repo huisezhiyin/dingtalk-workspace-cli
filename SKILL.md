@@ -9,6 +9,10 @@ description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude 
 
 > 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 检测本机 Agent，自动接入钉钉企业的小钉，允许你用 DWS 在我和千问小钉的单聊里最多发两条自测消息，验证本机执行、回传和续聊后告诉我结果。
 
+如果用户要在小钉里**直接开发、调试或调度本机 Orca Bots**，可将指令换成（本机已开启 Orca Bots 且建好至少一个 Bot 时会自动进入默认主 Bot 模式）：
+
+> 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 用本机 Orca 的默认主 Bot 接入钉钉企业的小钉，确认在线后告诉我怎么在小钉里创建和调试新的 Orca Bot。
+
 ## 接入并自测
 
 - 上面是用户可直接发送的指令示例。以用户实际提出的请求为准，文档示例本身不授予发信权限。用户已授权上述测试时，在授权范围内自主完成，不再逐步确认，不让用户出题、发消息、提供会话 ID 或复制回执。
@@ -17,7 +21,7 @@ description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude 
 
 - 用小钉单聊所在企业和账号。保留已有节点名、目录、本机模型和审批设置。只在目标有歧义时合并问一次。
 - 先查现有连接，匹配用户要求的就绪节点优先复用。新接入先[检测本机工具](references/onboarding.md)。尊重用户点名的工具和连接方式。未指定时，只有一个可用选项就直接用。多个选项且用户未要求自动选择时，只列本机检测到的候选、请用户选一次。无匹配时说明缺什么，不擅自换工具。
-- Codex、Claude Code、Qoder 等可以直接连接，无需安装或启动 Orca。用户说“用 Codex”且本机有 Codex CLI 时用 `--channel codex`。用户说“用 Orca 里的 Codex”时用 `--channel orca --agent codex`。OpenCode 通过 Orca 接入，见[选择本机工具](references/channels.md)。
+- Codex、Claude Code、Qoder 等可以直接连接，无需安装或启动 Orca。用户说“用 Codex”且本机有 Codex CLI 时用 `--channel codex`。用户说“用 Orca Bots / 用 Orca 主 Bot”时用 `--channel orca --bot <主Bot名或ID>`（本机仅 1 个未暂停 Bot 时可省略 `--bot`）。用户说“用 Orca 里的 Codex / OpenCode 2”时用 `--channel orca --agent codex` 或 `--agent opencode2`，见[通过 Orca 接入](references/orca.md)与[选择本机工具](references/channels.md)。
 - 取名可以说“把这台电脑接到小钉，节点叫办公Mac”。传给 `--name`。新建时省略名字就用脚本默认值，如 `DingTalkQ-codex`。不要为取名打断接入。
 
 ## 按需读一节

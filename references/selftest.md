@@ -5,7 +5,7 @@
 ## 开始前
 
 1. 用户明确允许通过 DWS 向自己的小钉单聊发送测试消息时，一次授权覆盖两轮。仅要求安装、问用法、检查状态时不要传发送开关。若工具另有确认要求，遵守工具门禁。
-2. 按[接入步骤](onboarding.md)得到真实的 `profile`、`channel`、`node`、`work`。Orca 还需要实际 `orca_id`。确认当前机器的目标连接在运行，工作目录是连接所用的绝对路径。保留前台进程。脚本仅使用已校验的试用包内的 DWS，需要 Python 3.9+。
+2. 按[接入步骤](onboarding.md)得到真实的 `profile`、`channel`、`node`、`work`。Orca 主 Bot 模式还需要实际 `orca_bot`（Bot ID），普通 Orca Chat 模式需要实际 `orca_id`（Agent ID）。确认当前机器的目标连接在运行，工作目录是连接所用的绝对路径。保留前台进程。脚本仅使用已校验的试用包内的 DWS，需要 Python 3.9+。
 3. 使用目标账号在 DWS 最近会话里定位名称完全匹配“千问小钉”的唯一单聊，再核对该单聊内对方的发送人 ID。没有可验证的历史、候选冲突、节点忙碌或账号无权限时停止，说明未完成的步骤。不要猜 ID、按姓名直接发、换企业或发到群里。
 
 ## 执行一次
@@ -18,10 +18,14 @@
   : "${profile:?}" "${node:?}" "${channel:?}" "${work:?}"
   probe="$(mktemp -d)/selftest.py"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/e068fdd081f0e2086d255c6939e37f2e9b7aacb7/scripts/selftest.py -o "$probe"
-  printf '%s  %s\n' 962816c9f9b25d5ef1e822b677429855abe1fa733178ecd01bda4052b80fd445 "$probe" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/64f78a288113e2ee39121b63215634d2e6c11a22/scripts/selftest.py -o "$probe"
+  printf '%s  %s\n' 0db35b62ceb96a4418c2e9113923f474e94d7483f4238632947e17edd6169da6 "$probe" | shasum -a 256 -c -
   args=(--profile "$profile" --channel "$channel" --name "$node" --workdir "$work")
-  if [[ $channel == orca ]]; then args+=(--agent "${orca_id:?}"); fi
+  if [[ $channel == orca && -n ${orca_bot:-} ]]; then
+    args+=(--bot "$orca_bot")
+  elif [[ $channel == orca ]]; then
+    args+=(--agent "${orca_id:?}")
+  fi
   python3 -IB "$probe" "${args[@]}" --send-two-dms
 )
 ```

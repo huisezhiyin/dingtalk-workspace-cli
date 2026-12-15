@@ -13,9 +13,10 @@
 | Claude Code | `--channel claudecode` | DingTalkQ-claudecode |
 | Qoder、QoderWork | `--channel qoder` 或 `--channel qoderwork` | DingTalkQ-渠道ID |
 | CodeBuddy、WorkBuddy、Pi | `--channel codebuddy`、`--channel workbuddy` 或 `--channel pi` | DingTalkQ-渠道ID |
-| 通过 Orca 使用 Codex | `--channel orca --agent codex` | Orca-Codex |
-| 通过 Orca 使用 OpenCode 2 | `--channel orca --agent opencode2` | Orca-OpenCode2 |
+| 通过 Orca 主 Bot 接入（推荐开发/调度 Orca Bots） | `--channel orca --bot <主Bot名或ID>` | Orca-Bots |
+| 通过 Orca 使用 Codex Chat | `--channel orca --agent codex` | Orca-Codex |
+| 通过 Orca 使用 OpenCode 2 Chat | `--channel orca --agent opencode2` | Orca-OpenCode2 |
 
-OpenCode 统一通过 Orca 接入（`--channel orca --agent opencode2`），不提供直连 OpenCode 通道。只有 Orca 需要额外检查 Chat 和目录。直连不传 --agent，沿用本机模型和审批配置。已有 DWS_AGENT_MODEL 等覆盖项可能影响选择，不回显配置值，不代改。指定模型先核对相应工具能否使用，无法确认时明确说未验证。
+OpenCode 统一通过 Orca 接入（`--channel orca --agent opencode2`），不提供直连 OpenCode 通道。使用 `--channel orca` 未指定 `--agent` 且本机已有 Orca Bot 时，默认进入主 Bot 模式（多个未暂停 Bot 时会列出候选请用户指定 `--bot`）。只有普通 Orca Chat 模式需要额外检查工作区是否在 Orca 打开。直连不传 `--agent` 或 `--bot`，沿用本机模型和审批配置。已有 `DWS_AGENT_MODEL` 等覆盖项可能影响选择（Orca 主 Bot 模式不允许 `DWS_AGENT_MODEL`），不回显配置值，不代改。指定模型先核对相应工具能否使用，无法确认时明确说未验证。
 
 DWS 还列出 gemini 和 custom。前者走 API，需要本地授权和具体模型名，后者执行自定义命令。此接入脚本不自动启动这两类。不要把自然语言拼进命令，不读取或索取密钥，不擅自替换执行方式。

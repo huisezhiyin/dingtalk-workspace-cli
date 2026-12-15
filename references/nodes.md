@@ -3,7 +3,7 @@
 节点名让小钉知道该找哪台电脑、哪个工具。用户可以直接说“把家里这台 Mac 接到小钉，用 Codex，节点叫家里Mac”。把用户选定的短名作为单独参数传给 `--name "$node"`。不要用示例名覆盖用户选择。
 
 - 新建直连默认叫 DingTalkQ-渠道ID，例如 DingTalkQ-codex。同一台电脑接多个工具时可以叫“办公Mac-代码”和“办公Mac-文档”。多台机器避免重名。
-- Orca 沿用 Orca-Codex、Orca-OpenCode、Orca-OpenCode2 或 Orca-内部ID。已有节点优先沿用原名。名称里写了工具名不会自动更改渠道。
+- Orca 主 Bot 模式默认叫 `Orca-Bots`，普通 Orca Chat 沿用 `Orca-Codex`、`Orca-OpenCode`、`Orca-OpenCode2` 或 `Orca-内部ID`。已有节点优先沿用原名。名称里写了工具名不会自动更改渠道。
 - 改名可能产生新绑定，旧会话不会自动迁移。先核对原节点是否有任务，说明影响后按用户选择处理。同名冲突先查所有渠道及离线记录，不自动改名、强占或解绑。
 - 用户明确指定 bindingId 时保留该 ID。通用脚本不接收此参数，先在原身份列表核实归属、设备和渠道，按原 DWS 连接参数显式传入 `--binding-id "$binding_id"`。无法核实或冲突就停止，不回退到自动生成。
 
