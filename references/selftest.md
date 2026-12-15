@@ -18,8 +18,8 @@
   : "${profile:?}" "${node:?}" "${channel:?}" "${work:?}"
   probe="$(mktemp -d)/selftest.py"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/64f78a288113e2ee39121b63215634d2e6c11a22/scripts/selftest.py -o "$probe"
-  printf '%s  %s\n' 0db35b62ceb96a4418c2e9113923f474e94d7483f4238632947e17edd6169da6 "$probe" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/61b577b1553b1cb677c51ff894f289f0cd67c4a0/scripts/selftest.py -o "$probe"
+  printf '%s  %s\n' 0381289bb0211fcbb1e918e35f188df17ad3a268a424eeaf89cbb840a5cadf52 "$probe" | shasum -a 256 -c -
   args=(--profile "$profile" --channel "$channel" --name "$node" --workdir "$work")
   if [[ $channel == orca && -n ${orca_bot:-} ]]; then
     args+=(--bot "$orca_bot")

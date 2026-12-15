@@ -8,21 +8,21 @@
 
 ## 准备
 
-各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261215-fd58690)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca；同时已内置**原生 Orca Bots（默认主 Bot Home 路由、5 秒自动发现、未打开工作区回退与父级 Orca 环境变量剥离）**、Orca Chat（含 OpenCode 2）及各直连渠道。使用包内的 `dws-runner`，不替换系统 `dws`。
+各渠道共用[同一个 DWS 试用包](https://github.com/huisezhiyin/dingtalk-workspace-cli/releases/tag/orca-preview-20261215-95868df)。包名带有 Orca，直连 Codex、Claude Code、Qoder 等工具时无需安装或启动 Orca；同时已内置**原生 Orca Bots（默认主 Bot Home 路由、5 秒自动发现、未打开工作区回退、跨 TMPDIR 事件总线自动发现、事件流先就绪再注册与只读地址解析重试）**、Orca Chat（含 OpenCode 2）及各直连渠道。使用包内的 `dws-runner`，不替换系统 `dws`。
 
 ```sh
 (
   set -eu
   helper="$(mktemp -d)/setup.zsh"
   curl -q -fsSL --proto '=https' --proto-redir '=https' --max-time 45 \
-    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/64f78a288113e2ee39121b63215634d2e6c11a22/scripts/setup.zsh -o "$helper"
-  printf '%s  %s\n' 53fab88ea3a11ed4b0de427803b88bd3254fb4f98f409ee8c0030955aae63eb1 "$helper" | shasum -a 256 -c -
+    https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/61b577b1553b1cb677c51ff894f289f0cd67c4a0/scripts/setup.zsh -o "$helper"
+  printf '%s  %s\n' bc64588dc80b9a6a5f4d34514bddf76124f3dfbb9cc2d85ad3c41ad213c8747f "$helper" | shasum -a 256 -c -
   printf 'helper=%s\n' "$helper"
   /bin/zsh -f "$helper" prepare
 )
 ```
 
-记录脚本绝对路径为 helper，最后一行目录为 dir。脚本校验压缩包、二进制及本地签名，已安装时复核复用。试用包未经 Apple 公证，校验失败或系统阻止时停止，保留原文件和安全保护。
+记录脚本绝对路径为 helper，最后一行目录为 dir。`prepare` 会校验压缩包、二进制及本地签名（已安装时复核复用），同时将校验通过的脚本落盘到稳定路径 `$HOME/Library/Application Support/DingTalkQ/Orca/setup.zsh`，后续在独立终端复连可直接复用该路径。试用包未经 Apple 公证，校验失败或系统阻止时停止，保留原文件和安全保护。在带沙箱的 AI 助手（如 Orca / Codex 会话）中执行时，读取本机 Orca 运行态和写入 `DingTalkQ` 目录需要放行本机命令权限。
 
 ## 选身份、节点和渠道
 
@@ -45,7 +45,7 @@ mkdir -p "$work"
 
 下载新包不会更新正在运行的 `dws-daemon`。若仍在跑旧版，尤其是收到“[Orca] 消息已受理，但未能确认本轮结果”时，先查看原 Chat 的执行结果和待审批项，不重复派单。
 
-1. 核对对应进程或登录项的可执行文件路径、企业、节点名、工作目录和主 Bot / 内部 Agent。当前试用包是 `DWS-Orca-Mac-arm64-fd58690`。保留旧目录和会话。
+1. 核对对应进程或登录项的可执行文件路径、企业、节点名、工作目录和主 Bot / 内部 Agent。当前试用包是 `DWS-Orca-Mac-arm64-95868df`。保留旧目录和会话。
 2. 确认该节点没有活动任务且获准停机后，按原启动方式只停这个连接。前台和登录项见 [停止说明](autostart.md)，旧守护进程用原管理工具停。无法确定归属时先不要停，也不要批量杀进程。
 3. 回读确认旧连接已离线或停用。用上方校验过的脚本和原参数执行下方检查、启动和状态核对。若原来使用登录项，先核对其路径，避免下次登录又拉起旧包。
 
@@ -66,8 +66,8 @@ fi
 
 记录预检打印的真实节点名为 node。默认名或 Orca 内部 Agent 由预检确定时，将结果显式补入启动参数，避免切换终端后改变。保留逐参数引用。
 
-- 用户要求连接时，在能保留的独立终端执行 `/bin/zsh -f "$helper" start "${opts[@]}"`。这会注册并前台接单。无法保持进程时给用户可直接执行的命令。明确要求登录自启时改看 references/autostart.md。
-- 在另一个终端执行 `/bin/zsh -f "$helper" status --profile "$profile" --name "$node"`，每 3 秒查一次，最多 60 秒。只在唯一同名节点的渠道和工作目录符合预期、online=true 且 state=ready 时按 references/usage.md 回复。超时或中途退出按 references/troubleshooting.md 定位，不循环注册。
+- 用户要求连接时，在能保留的独立终端执行 `/bin/zsh -f "$helper" start "${opts[@]}"`（`prepare` 后也可直接用稳定路径 `"$HOME/Library/Application Support/DingTalkQ/Orca/setup.zsh"`）。这会注册并前台接单。若当前在 AI 会话内以后台任务临时拉起，需提醒用户连接随会话或终端生命周期保持；需要长期常驻时切到独立终端，或在用户明确授权后改看 references/autostart.md 配置登录自启。无法保持进程时给用户可直接执行的命令。
+- 在另一个终端执行 `/bin/zsh -f "$helper" status --profile "$profile" --name "$node"`，每 3 秒查一次，最多 60 秒。只在唯一同名节点的渠道和工作目录符合预期、`online=true` 且 `state=ready`，并且启动进程仍在运行、已输出“已连接”提示（或短间隔复核未退出，避免刚注册尚未建流的假阳性）时按 references/usage.md 回复。超时或中途退出按 references/troubleshooting.md 定位，不循环注册。
 
 ## 连接后的自动验收
 

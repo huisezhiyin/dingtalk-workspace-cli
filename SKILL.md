@@ -11,7 +11,7 @@ description: 检测本机 Agent，把小钉（DingTalkQ）接到 Codex、Claude 
 
 如果用户要在小钉里**直接开发、调试或调度本机 Orca Bots**，可将指令换成（本机已开启 Orca Bots 且建好至少一个 Bot 时会自动进入默认主 Bot 模式）：
 
-> 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 用本机 Orca 的默认主 Bot 接入钉钉企业的小钉，确认在线后告诉我怎么在小钉里创建和调试新的 Orca Bot。
+> 请按 https://raw.githubusercontent.com/huisezhiyin/dingtalk-workspace-cli/dingtalkq-runner/SKILL.md 用本机 Orca 的默认主 Bot 接入钉钉企业的小钉，允许你用 DWS 在我和千问小钉的单聊里最多发两条自测消息，验证本机执行、回传和续聊后，告诉我结果以及怎么在小钉里创建和调试新的 Orca Bot。
 
 ## 接入并自测
 

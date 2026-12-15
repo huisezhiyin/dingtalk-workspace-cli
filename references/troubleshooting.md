@@ -14,6 +14,7 @@
 | 探测不到指定工具 | 在同一终端确认工具已安装、可执行且已登录。直连无需启动 Orca。 |
 | 模型不可用或地区受限 | 核对该工具本机的模型授权和服务可用范围。让用户选择已获支持的模型，不代改网络或模型。 |
 | 启动后不在线 | 核对进程、终端错误、登录项和心跳。不要反复注册。 |
+| 在 Orca/沙箱会话里启动后约 10 秒报 `STREAM_EXIT` / `bus child reported startup failure` | 会话覆写的隔离 `TMPDIR`（如 `/tmp/oacp-*`）与本机已运行的 `dws` 事件总线所在系统临时目录不一致并触发锁冲突。升级到新版 `setup.zsh` / 预览包，或在启动前将 `TMPDIR` 还原为 `$(/usr/bin/getconf DARWIN_USER_TEMP_DIR)` 后重试。 |
 | 在线但没收到回复 | 核对是否指名正确节点、是否等待本机审批以及任务状态。查本轮结果后再决定是否重试。 |
 | [Orca] 消息已受理，但未能确认本轮结果 | 先在 Orca 原 Chat 核对结果和待审批项，避免重复执行。再按[升级旧连接](onboarding.md#升级旧连接)核查实际运行的进程，尤其是旧版 `dws-daemon`。 |
 | 查不到 Orca Bots 或提示未开启 | 确认 `dws-runner` 已升级至支持 Orca Bots 的当前预览包、账号已命中服务端 LocalRunner 灰度，且本机 Orca 已开启 `Settings › Bots › Enable bots`、目标 Bot 在本机且未暂停；通过小钉提议创建新 Bot 需用主 Bot 模式（`--bot`），并在 Orca 桌面点一次「创建 bot」卡片，约 5 秒自动发现。 |

@@ -9,9 +9,9 @@
 1. 确认 Orca 已运行，且在 Orca `Settings › Bots` 开启了 `Enable bots`、本机至少已有 1 个未暂停 Bot。
 2. 用 `orca bot list --environment local --json` 核对本机未暂停 Bot（仅看 `server == null` 且 `paused != true` 的本地 Bot）：
    - 仅 1 个时自动选用；
-   - 多个且用户未指定时，只列本机未暂停 Bot 名称，请用户选 1 个作为默认主 Bot（记为 `orca_bot`）。
+   - 多个且用户未指定时，列出本机未暂停 Bot 的名称、Agent 与专长（`specialty`），**优先建议选通用 Bot（无特定专长限制）作为默认主 Bot**，请用户选 1 个（记为 `orca_bot`）。
 3. 无需强行把默认桥接目录加进 Orca worktree（未打开目录时收件终端会自动回退到已打开的本机工作区）。不要传 `--agent`、`--agent-model` 或权限覆盖参数，保留 Bot 自己的默认模型与 Home 会话。
-4. 回到接入步骤，设 `channel=orca`，传 `--bot "$orca_bot"`（仅 1 个未暂停 Bot 时可省略 `--bot`），默认节点名 `Orca-Bots`。预检与启动命令会自动剥离父级 `ORCA_AGENT_SESSION_ID` 等环境变量，支持直接在 Orca 内的 AI 会话里安全启动。
+4. 回到接入步骤，设 `channel=orca`，传 `--bot "$orca_bot"`（仅 1 个未暂停 Bot 时可省略 `--bot`），默认节点名 `Orca-Bots`。预检与启动命令会自动剥离父级 `ORCA_AGENT_SESSION_ID` 等环境变量，并还原 Orca 会话覆写的临时目录（`TMPDIR`），支持直接在 Orca 内的 AI 会话里安全启动。
 
 ## 方式二：普通 Orca Chat 模式（如指定 OpenCode 2 / Codex Chat）
 
