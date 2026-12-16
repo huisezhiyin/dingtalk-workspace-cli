@@ -1,6 +1,6 @@
 # 首次接入或重连
 
-本指南使用@EDITION@ `@VERSION@`，适用于 Apple 芯片 Mac、macOS 15+、zsh 和 jq。任务使用本机 Agent 的权限。需要同一企业的小钉单聊、Local Runner 灰度和可用的 DWS 账号。无需升级小钉模板。需要企业专用凭证或企业发行包时，沿用企业版流程，不用公开包替换。
+本指南使用@EDITION@ `@VERSION@`，适用于 @PLATFORM@。任务使用本机 Agent 的权限。需要同一企业的小钉单聊、Local Runner 灰度和可用的 DWS 账号（钉钉组织 / 企业AI事业部已全员开通双端灰度，无需升级小钉模板）。需要企业专用凭证或企业发行包（如阿里 `dws-ali`）时，沿用企业版流程，不用公开包替换。
 
 ## 先核对现有连接
 
@@ -24,7 +24,7 @@
 
 ## 选择企业和工具
 
-1. 运行 `"$dir/dws-runner" profile list -f json`，按[账号指南](organizations.md)将目标 active 条目的真实 `.profile` 设为 `profile`。仅显示企业名、姓名和必要尾号。
+1. 运行 `"$dir/dws-runner" profile list -f json`，按[账号指南](organizations.md)将目标 active 条目的真实 `.profile` 设为 `profile`。尚未登录钉钉（企业AI事业部）时先在本机终端运行 `"$dir/dws-runner" auth login`。仅显示企业名、姓名和必要尾号。
 2. 运行 `"$dir/dws-runner" --profile "$profile" dev runner list --include-offline -f json` 查询节点。核对同名、离线、忙碌和绑定冲突，参见[节点管理](nodes.md)。单独的 dry-run 可能只读缓存，查询也报无可见指令时核对身份和 DWS 灰度。
 3. 运行 `/bin/zsh -f "$helper" detect --profile "$profile"`，按[渠道选择](channels.md)设定具体 `channel`。直连无需 Orca。使用 Orca 时再看 [Orca 指南](orca.md)。用户指定目录或重连时沿用实际绝对路径 `work`。首次使用默认目录为 `$HOME/Library/Application Support/DingTalkQ/Runner`，Orca 使用同级 `Orca-DingTalkQ-Bridge`。
 4. 将 `node` 设为用户指定名或原名，新建可留空。Orca Chat 必须确认内部 Agent ID，填入 `orca_id`。未使用的选择变量置空。检查与启动使用同一组参数。
